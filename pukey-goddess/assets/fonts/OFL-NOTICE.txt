@@ -1,0 +1,18 @@
+FONT LICENSE NOTICE
+===================
+
+ZCOOL XiaoWei (站酷小薇体)
+  Copyright 2017 The ZCOOL XiaoWei Project Authors (https://www.zcool.com.cn)
+  Licensed under the SIL Open Font License, Version 1.1.
+  Source: https://fonts.google.com/specimen/ZCOOL+XiaoWei
+  Files in this directory are local unicode-range WOFF2 subsets obtained from Google Fonts
+  (served by fonts.gstatic.com). U+56DE ("回") is intentionally excluded from the local
+  unicode-range maps because this release of the font contains a solid-square glyph for
+  that code point; the browser falls back to the system KaiTi font for it.
+
+Cinzel
+  Copyright 2012 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
+  Licensed under the SIL Open Font License, Version 1.1.
+  Source: https://fonts.google.com/specimen/Cinzel
+
+SIL Open Font License 1.1: https://openfontlicense.org/open-font-license-official-text/

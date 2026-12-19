@@ -1,0 +1,12 @@
+{
+  "name": "pukey-goddess-profane",
+  "version": "1.1.0",
+  "private": true,
+  "description": "酒鬼女神的酒诡 · 万魔殿夜酌 — an unofficial fan-made web drinking-duel game with original art and synthesized music.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs 4173",
+    "serve": "node server.mjs 4173",
+    "test": "node tests/engine.test.cjs && node tests/engine.cards.test.cjs && node tests/engine.endings.test.cjs"
+  }
+}

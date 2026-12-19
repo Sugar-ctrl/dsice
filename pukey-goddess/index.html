@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090d12">
+  <meta name="description" content="酒鬼女神的酒诡 · 万魔殿夜酌 —— 使用同人角色图集、原创界面与实时合成音乐的网页同人复刻游戏。">
+  <title>酒鬼女神的酒诡 · 万魔殿夜酌</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23160b16'/%3E%3Cpath d='M21 15h22l-3 18c-1 6-4 9-8 9s-7-3-8-9z' fill='%23ff4d86' stroke='%23fff1e6' stroke-width='3'/%3E%3Cpath d='M32 42v9M23 54h18' stroke='%23fff1e6' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/fonts/zcool.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="viewport">
+  <div id="stage" data-scene="title">
+    <!-- 万魔殿背景（由 art.js 生成） -->
+    <div id="bar-bg" class="bar-bg" aria-hidden="true"></div>
+
+    <!-- 标题页 -->
+    <section id="title-screen" class="scene title-screen" aria-label="标题画面">
+      <div class="title-overlay"></div>
+      <div class="title-grain"></div>
+      <div class="title-copy">
+        <div class="title-kicker"><span class="kicker-line"></span> PANDÆMONIUM PRESENTS <span class="kicker-line"></span></div>
+        <div class="title-stamp">非官方同人复刻 · 同人图集 / 原创界面与编曲</div>
+        <h1 class="title-logo" aria-label="酒鬼女神的酒诡">
+          <span class="logo-top">酒鬼女神</span>
+          <span class="logo-bottom"><span class="logo-sai">的</span><span class="logo-main">酒诡</span><span class="logo-drip">♡</span></span>
+        </h1>
+        <div class="title-en">PUKEY GODDESS <i>SHOT TRICK</i></div>
+        <p class="title-tagline">“亲爱的，饭要好好吃，酒要好好喝。<br>……醉了的话，就勉为其难留在我这儿吧♡”</p>
+        <nav class="title-menu" aria-label="主菜单">
+          <button id="title-primary" class="btn btn-primary btn-title"><span class="btn-main">入席</span><span class="btn-sub">ENTER THE BAR</span><span class="btn-arrow">→</span></button>
+          <button id="title-secondary" class="btn btn-ghost btn-title is-hidden"><span class="btn-main">从第一夜重新开始</span></button>
+          <div class="title-links">
+            <button id="title-collection" class="btn btn-link">夜之陈列</button>
+            <span class="link-dot">✦</span>
+            <button id="title-help" class="btn btn-link">酒桌守则</button>
+            <span class="link-dot">✦</span>
+            <button id="title-settings" class="btn btn-link">调音台</button>
+          </div>
+        </nav>
+        <div id="title-save-summary" class="title-save-summary"></div>
+        <div class="title-footnote">含酒精与呕吐的卡通化表现 · 请勿模仿 · 建议 16 岁以上游玩</div>
+      </div>
+      <div class="title-art" aria-hidden="true">
+        <div class="title-halo" id="title-halo"></div>
+        <div class="hero-art title-hero" id="femme-title" data-mood="grin"></div>
+        <div class="title-art-glow"></div>
+        <div class="title-price-tag"><span>ONE NIGHT</span><strong>白米饭一碗</strong><i>OR</i><span>勇气一份</span></div>
+        <div class="title-vertical">LIVE · DRINK · REPEAT</div>
+      </div>
+      <div class="title-corner corner-tl"></div>
+      <div class="title-corner corner-br"></div>
+      <button id="title-music-btn" class="round-btn title-music-btn" title="切换唱片" aria-label="切换唱片">♪</button>
+      <div class="title-version">FAN-MADE WEB TRIBUTE <b>v1.1</b> · CUSTOM ART &amp; SYNTH MUSIC</div>
+    </section>
+
+    <!-- 游戏主场景 -->
+    <section id="game-screen" class="scene game-screen hidden" aria-label="对饮场景">
+      <header class="topbar">
+        <div class="brand-mini">
+          <span class="brand-horn">♆</span>
+          <div><strong>万魔殿</strong><small>DEEP TIDE · BAR</small></div>
+        </div>
+        <ol class="phase-steps" id="phase-steps" aria-label="回合阶段">
+          <li data-step="0"><i>01</i><span>定酒单</span></li>
+          <li data-step="1"><i>02</i><span>出酒诡</span></li>
+          <li data-step="2"><i>03</i><span>选杯</span></li>
+          <li data-step="3"><i>04</i><span>干杯</span></li>
+        </ol>
+        <div class="top-actions">
+          <div class="coin-chip" title="命运筹码" aria-label="命运筹码">
+            <span class="coin-ico" id="coin-ico"></span><strong id="coin-count">80</strong>
+          </div>
+          <button class="round-btn top-btn" id="btn-help" title="玩法守则 (H)" aria-label="玩法守则">?</button>
+          <button class="round-btn top-btn" id="btn-collection" title="夜之陈列" aria-label="夜之陈列">▤</button>
+          <button class="round-btn top-btn" id="btn-music" title="音乐 (M)" aria-label="音乐开关">♪</button>
+          <button class="round-btn top-btn" id="btn-menu" title="菜单 (Esc)" aria-label="菜单">≡</button>
+        </div>
+      </header>
+
+      <div class="counter" aria-hidden="true">
+        <div class="counter-edge"></div>
+        <div class="counter-glow"></div>
+        <div class="counter-wood"></div>
+        <div class="counter-lace"></div>
+        <div class="counter-corner left">✦</div>
+        <div class="counter-corner right">✦</div>
+      </div>
+
+      <div class="center-stage" aria-hidden="true">
+        <div class="game-halo" id="game-halo"></div>
+        <div class="hero-wrap">
+          <div class="hero-art game-hero" id="femme" data-mood="smug"></div>
+          <div class="hero-underlight"></div>
+        </div>
+        <div class="soul-layer" id="soul-layer"></div>
+        <div class="orbit-ring orbit-one"></div>
+        <div class="orbit-ring orbit-two"></div>
+      </div>
+
+      <aside class="hud player-hud" id="player-hud" aria-label="你的状态">
+        <div class="hud-tab"><span>你的酒杯</span><em>YOU</em></div>
+        <div class="hud-main">
+          <div class="hud-value"><span id="player-int">0</span><span class="slash">/</span><span id="player-max">15</span></div>
+          <div class="hud-side"><strong id="player-status">清醒</strong><span id="player-margin">还能再喝 14 点</span></div>
+        </div>
+        <div class="meter"><div class="meter-fill player-fill" id="player-bar"></div><i class="meter-danger"></i><span class="meter-cap"></span></div>
+        <div class="hud-foot"><span id="player-level">LV.1</span><span id="player-xp">EXP 0 / 30</span><span id="player-hand">手牌 2 / 2</span></div>
+      </aside>
+
+      <aside class="hud femme-hud" id="femme-hud" aria-label="鲸汐·米露的状态">
+        <div class="hud-tab"><span>鲸汐·米露</span><em>MIRU · WHALE MAID</em></div>
+        <div class="hud-main">
+          <div class="hud-value"><span id="femme-int">0</span><span class="slash">/</span><span id="femme-max">6</span></div>
+          <div class="hud-side"><strong id="femme-status">游刃有余</strong><span id="femme-margin">还能再喝 5 点</span></div>
+        </div>
+        <div class="meter"><div class="meter-fill femme-fill" id="femme-bar"></div><i class="meter-danger"></i><span class="meter-cap"></span></div>
+        <div class="hud-foot"><span id="femme-deception">鲸诡 0 / 3</span><span id="femme-rules-count">生效规则 0</span><span id="femme-rule-progress"></span></div>
+      </aside>
+
+      <div class="side-candles" id="side-candles" aria-label="剩余残烛"></div>
+      <div class="speech-bubble is-empty" id="speech" aria-live="polite"></div>
+      <div class="side-rules" id="side-rules"></div>
+
+      <div class="offer-tray" id="offer-tray" aria-live="polite"></div>
+      <div class="glasses-zone" id="glasses-zone" aria-label="三杯酒"></div>
+      <div class="zone-caption" id="zone-caption"></div>
+
+      <aside class="inspect-panel" id="inspect-panel" aria-live="polite"></aside>
+      <div class="hand-zone" id="hand-zone" aria-label="你的酒诡手牌"></div>
+      <div class="action-dock" id="action-dock"></div>
+    </section>
+
+    <!-- 打烊后的万魔殿 / 洗手间探索 -->
+    <section id="explore-screen" class="scene explore-screen hidden" aria-label="打烊后的万魔殿">
+      <div id="explore-root"></div>
+    </section>
+
+    <!-- 顶层：粒子、暗角、闪光 -->
+    <div id="drunk-vignette" aria-hidden="true"></div>
+    <div id="screen-flash" aria-hidden="true"></div>
+    <div id="cursor-glow" aria-hidden="true"></div>
+    <canvas id="fx-canvas" width="1600" height="900" aria-hidden="true"></canvas>
+    <div id="modal-root"></div>
+    <div id="result-root" class="hidden"></div>
+    <div id="ending-root" class="hidden"></div>
+    <div class="toast-host" id="toast-host" aria-live="polite"></div>
+  </div>
+</div>
+<div id="rotate-hint"><div><span class="phone-rotate">↻</span><strong>把屏幕横过来</strong><p>建议使用电脑浏览器全屏游玩<br>万魔殿的桌子需要一点宽度。</p></div></div>
+
+<script src="js/data.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/art.js"></script>
+<script src="js/effects.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
