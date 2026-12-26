@@ -72,10 +72,10 @@ async function main() {
           // Only interact with the page via UI, not engine functions: open shop if affordable candidate exists.
           if (s.coins < 50) break;
           await page.click('[data-hotspot="shop"]'); await wait(300);
+          if (await page.locator('[data-shop-tab="tonight"]').count()) { await page.locator('[data-shop-tab="tonight"]').click(); await wait(120); }
           const btn = page.locator(`[data-buy="${key}"]`);
           if (await btn.count()) {
-            if (key.startsWith('virtue')) await page.locator('[data-shop-tab="virtue"]').click();
-            if (await btn.count()) { await btn.click().catch(() => {}); await wait(350); }
+            await btn.click().catch(() => {}); await wait(350);
             s.coins -= 50;
           }
           if (await page.locator('.shop-card .modal-actions [data-close]').count()) await page.locator('.shop-card .modal-actions [data-close]').click();

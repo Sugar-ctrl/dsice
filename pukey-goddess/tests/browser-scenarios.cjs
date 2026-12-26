@@ -32,7 +32,7 @@ async function main() {
   await page.locator('.glass-choice').nth(0).click();
   await page.waitForTimeout(200);
   await page.click('[data-action="confirm"]');
-  await page.waitForTimeout(2600);
+  await page.waitForTimeout(4200);
   console.log('after R1', await state());
   await shot('scenario-discard-01');
   if (await page.locator('#discard-confirm').count()) {
@@ -61,7 +61,7 @@ async function main() {
   await page.locator('.glass-choice').nth(0).click();
   await page.waitForTimeout(200);
   await page.click('[data-action="confirm"]');
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(4200);
   console.log('after R2', await state());
   await shot('scenario-rule-01');
   if (await page.locator('[data-reroll]').count()) {
@@ -89,7 +89,7 @@ async function main() {
   await page.locator('.glass-choice').nth(0).click();
   await page.waitForTimeout(200);
   await page.click('[data-action="confirm"]');
-  await page.waitForTimeout(3100);
+  await page.waitForTimeout(4200);
   console.log('after forced win', await state());
   await shot('scenario-result-win-01');
   await page.click('[data-result-action="primary"]');
@@ -98,10 +98,10 @@ async function main() {
   console.log('explore', await state());
 
   // --- Shop: add coins for visual test, buy sin & virtue. ---
-  await page.evaluate(() => { const g = window.__game; g.addCoinsDebug(300); g.renderExplore(); });
+  await page.evaluate(() => { const g = window.__game; g.addCoinsDebug(300); const hub = g.engine.save.hub; if (hub && hub.mode === 'win') hub.shop = { offers: ['sin-pride', 'sin-greed', 'lost', 'virtue-benevolent'], picksLeft: 2, rerollsLeft: 1, bought: [] }; g.engine.persist(); g.renderExplore(); });
   await page.click('[data-hotspot="shop"]');
   await page.waitForTimeout(500);
-  await shot('scenario-shop-sin-01');
+  await shot('scenario-shop-tonight-01');
   if (await page.locator('[data-buy="sin-pride"]').count()) { await page.click('[data-buy="sin-pride"]'); await page.waitForTimeout(500); await shot('scenario-shop-bought-01'); }
   await page.locator('[data-shop-tab="virtue"]').click();
   await page.waitForTimeout(350);
@@ -120,7 +120,9 @@ async function main() {
   console.log('after key', await state());
   // Continue -> story 2 bout.
   await page.click('[data-explore-action="continue"]');
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(500);
+  if (await page.locator('#vn-skip').count()) { await shot('scenario-return-cutscene-01'); await page.click('#vn-skip'); await page.waitForTimeout(550); }
+  await page.waitForTimeout(450);
   console.log('story2 bout', await state());
   await page.click('[data-action="lock"]');
   await page.waitForTimeout(1250);
@@ -143,9 +145,12 @@ async function main() {
   await page.waitForTimeout(600);
   await shot('scenario-coin-modal-01');
   if (await page.locator('#coin-stop').count()) {
-    await page.click('#coin-stop'); await page.waitForTimeout(750);
+    // The spin auto-stops after a while; on slow CI the stop button may already be disabled.
+    if (await page.locator('#coin-stop').isEnabled()) await page.click('#coin-stop');
+    await page.waitForTimeout(750);
     await shot('scenario-coin-result-01');
-    await page.click('#coin-done'); await page.waitForTimeout(750);
+    if (await page.locator('#coin-done:not([disabled])').count()) await page.click('#coin-done');
+    await page.waitForTimeout(750);
   }
   console.log('after coin', await page.evaluate(() => { const g = window.__game; return { modal: g.ui.modal && g.ui.modal.kind, busy: g.ui.busy, glasses: g.engine.run.glasses.map(x => [x.drinkId, x.abv, x.revealed]) }; }));
 

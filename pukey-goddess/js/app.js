@@ -38,9 +38,9 @@
   const ui = {
     scene: 'title', busy: false, modal: null, endingOpen: false,
     targeting: null, hoverUid: null, lastHandSig: null, lastCoins: null,
-    speechTimer: null, shopTab: 'sin', shopMessage: '', galleryTab: 'drinks',
+    speechTimer: null, shopTab: 'tonight', shopMessage: '', galleryTab: 'drinks',
     ruleShowHand: false, dealNext: false, pourAnim: false, vnNext: null, vnSkip: null,
-    lastResult: null, moodOverride: null, pendingAfterEnding: null, overlayOrigin: 'title',
+    lastResult: null, moodOverride: null, pendingAfterEnding: null, overlayOrigin: 'title', pendingSpeech: null,
     tutorialOpen: false, endingId: null, didInit: false, titleGlowT: 0,
   };
   const dom = {};
@@ -49,7 +49,9 @@
   //  Tiny helpers
   // ---------------------------------------------------------------------------
   function sfx(name) { try { audio.sfx(name); } catch (_) { /* audio unavailable */ } }
-  function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+  function paceFactor() { if (reduced()) return 1; return engine.save.settings.pace === 'brisk' ? 0.58 : 1; }
+  function pace(ms) { return Math.max(0, Math.round(ms * paceFactor())); }
+  function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, pace(ms))); }
   function reduced() { return !!engine.save.settings.reduceMotion; }
   function setBusy(v) { ui.busy = !!v; if (dom.stage) dom.stage.classList.toggle('is-busy', !!v); }
   function coinBump() {
@@ -64,10 +66,11 @@
   }
   function shakeStage(kind = 'soft') {
     if (reduced() || !dom.stage) return;
-    dom.stage.classList.remove('shake-soft', 'shake-hard');
+    const level = kind === 'hard' ? 'hard' : kind === 'medium' ? 'medium' : 'soft';
+    dom.stage.classList.remove('shake-soft', 'shake-medium', 'shake-hard');
     void dom.stage.offsetWidth;
-    dom.stage.classList.add(kind === 'hard' ? 'shake-hard' : 'shake-soft');
-    setTimeout(() => dom.stage && dom.stage.classList.remove('shake-soft', 'shake-hard'), kind === 'hard' ? 520 : 390);
+    dom.stage.classList.add('shake-' + level);
+    setTimeout(() => dom.stage && dom.stage.classList.remove('shake-soft', 'shake-medium', 'shake-hard'), pace(level === 'hard' ? 770 : level === 'medium' ? 660 : 460));
   }
   function toast(html, kind = 'info', duration = 2800) {
     const host = dom.toastHost; if (!host) return;
@@ -81,7 +84,14 @@
   function screenAnim(cls, ms = 700) {
     if (reduced() || !dom.gameScreen) return;
     dom.gameScreen.classList.remove(cls); void dom.gameScreen.offsetWidth; dom.gameScreen.classList.add(cls);
-    setTimeout(() => dom.gameScreen && dom.gameScreen.classList.remove(cls), ms);
+    setTimeout(() => dom.gameScreen && dom.gameScreen.classList.remove(cls), pace(ms));
+  }
+  function playerImpactLayer(rgb, peak, duration = 700) {
+    const el = dom.playerImpact; if (!el) return;
+    el.style.setProperty('--ip-rgb', rgb);
+    el.style.setProperty('--ip-peak', String(clamp(peak, 0, 1)));
+    el.style.setProperty('--ip-duration', pace(duration) + 'ms');
+    el.classList.remove('active'); void el.offsetWidth; el.classList.add('active');
   }
   function coinHTML(n) { return `<span class="ico" style="width:1em;height:1em;display:inline-block;vertical-align:-.12em;color:#ffd36b">${ico('coin')}</span> ${n}`; }
   function romanLabel(index) { return index === 3 ? 'Lv.MAX' : 'Lv.' + (index + 1); }
@@ -98,6 +108,8 @@
   function applyAudioSettings() {
     const s = engine.save.settings;
     audio.setVolume(s.volume);
+    audio.setMusicVolume(s.musicVolume ?? 1);
+    audio.setSfxVolume(s.sfxVolume ?? 1);
     audio.setMusic(!!s.music);
     audio.setSfx(!!s.sfx);
     audio.trackIndex = clamp(Number(s.track) || 0, 0, 2);
@@ -109,7 +121,13 @@
     if (dom.titleMusic) dom.titleMusic.classList.toggle('is-off', !s.music);
     if (dom.btnMusic) dom.btnMusic.title = `音乐：${s.music ? '开' : '关'}（M） · 当前：${audio.track.name}`;
     if (dom.titleMusic) dom.titleMusic.title = `切换唱片 · 当前：${audio.track.name}（${audio.track.sub}）`;
+    applyDisplaySettings();
+  }
+  function applyDisplaySettings() {
+    const s = engine.save.settings;
     document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
+    document.body.classList.toggle('pace-brisk', s.pace === 'brisk');
+    document.body.classList.toggle('dialogue-large', s.dialogueSize === 'large');
   }
   function ensureAudio() {
     audio.init();
@@ -169,6 +187,10 @@
     if (name !== 'game') hideResult();
     if (name !== 'explore' && dom.exploreScreen) dom.exploreScreen.classList.remove('restroom');
     if (fx) fx.setPower(name === 'title' ? 0.35 : 0.5);
+    if (name !== 'game') {
+      if (dom.drunkVignette) dom.drunkVignette.classList.remove('player-danger');
+      if (dom.playerHud) dom.playerHud.classList.remove('is-danger');
+    }
   }
   function hideResult() {
     ui.lastResult = null;
@@ -188,6 +210,7 @@
     ui.targeting = null; ui.hoverUid = null; ui.moodOverride = null; ui.dealNext = false; ui.pourAnim = false;
     setBusy(false); hideSpeech();
     showScene('title');
+    audio.setHeat(0);
     const hero = $('#femme-title'); if (hero) hero.dataset.mood = 'grin';
     refreshTitle();
     if (!silent) sfx('back');
@@ -251,12 +274,31 @@
   //  Modal base
   // ---------------------------------------------------------------------------
   function getModalRoot() { return dom.modalRoot; }
+  function modalFocusables() {
+    const root = getModalRoot(); if (!root) return [];
+    return $$('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', root)
+      .filter((el) => el.offsetParent !== null);
+  }
+  function trapModalFocus(e) {
+    const items = modalFocusables(); if (!items.length) { e.preventDefault(); return; }
+    const idx = items.indexOf(document.activeElement);
+    if (e.shiftKey) {
+      if (idx <= 0) { e.preventDefault(); items[items.length - 1].focus({ preventScroll: true }); }
+    } else if (idx === -1 || idx === items.length - 1) {
+      e.preventDefault(); items[0].focus({ preventScroll: true });
+    }
+  }
   function mountModal(innerHtml, opts = {}) {
-    closeModal({ silent: true });
+    const opener = ui.modal && ui.modal.opener ? ui.modal.opener : (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
+    closeModal({ silent: true, keepFocus: true });
     const root = getModalRoot();
     root.innerHTML = `<div class="modal-backdrop" data-modal-backdrop>${innerHtml}</div>`;
-    ui.modal = { dismissible: opts.dismissible !== false, onDismiss: opts.onDismiss || null, kind: opts.kind || 'modal' };
+    ui.modal = { dismissible: opts.dismissible !== false, onDismiss: opts.onDismiss || null, kind: opts.kind || 'modal', opener };
     const backdrop = root.querySelector('[data-modal-backdrop]');
+    backdrop.tabIndex = -1;
+    backdrop.setAttribute('role', opts.kind === 'confirm' ? 'alertdialog' : 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    try { backdrop.focus({ preventScroll: true }); } catch (_) { /* focus is best-effort */ }
     backdrop.addEventListener('pointerdown', (e) => {
       if (e.target === e.currentTarget && ui.modal && ui.modal.dismissible) { sfx('back'); closeModal(); }
     });
@@ -267,11 +309,15 @@
   function closeModal(opts = {}) {
     const root = getModalRoot(); if (!root) return;
     const had = ui.modal;
+    const opener = had && had.opener ? had.opener : null;
     const html = root.innerHTML;
     ui.modal = null; ui.vnNext = null; ui.vnSkip = null;
     root.innerHTML = '';
     if (had && had.onDismiss && !opts.silent) {
       const cb = had.onDismiss; had.onDismiss = null; cb();
+    }
+    if (!opts.silent && !opts.keepFocus && opener && opener.isConnected && opener.offsetParent !== null) {
+      try { opener.focus({ preventScroll: true }); } catch (_) { /* focus is best-effort */ }
     }
   }
   function modalCloseButton() { return `<button class="modal-close" data-close aria-label="关闭弹窗">${ico('close')}</button>`; }
@@ -305,15 +351,16 @@
     renderGame({ deal: false });
     say('offer');
   }
-  function runIntroDialogue() {
-    const lines = [
-      { speaker: '鲸汐·米露', text: '欢迎光临万魔殿，亲爱的♡\n……啊，才、才不是特意等你！只是刚好把酒摆好了而已。' },
-      { speaker: '鲸汐·米露', text: '今晚的规矩只有一条——谁先醉到吐出来，谁就输。\n不过呀，醉得越厉害，就越能掀翻牌桌哦。' },
-      { speaker: '你', cls: 'you', text: '……我只是来喝一杯。\n而且，我还没吃饭。' },
-      { speaker: '鲸汐·米露', text: '哼，空着肚子可不行。本女仆可是万魔殿的首席白米饭品鉴官！\n……才、才不是担心你，只是不想你太快喝倒而已。' },
-      { speaker: '你', cls: 'you', text: '……那就先来一碗。\n至于酒——把灵魂押上，我接受。' },
-      { speaker: '鲸汐·米露', text: '呵呵，真乖♡ 那就先挑一组酒吧——\n可别看走眼哦，呆到天亮的话，本女仆可是会生气的。' },
-    ];
+  function pickLine(list) { return list[Math.floor(Math.random() * list.length)]; }
+  function isNarrationLine(line) { return !line || !line.speaker || line.speaker === '旁白' || line.cls === 'narrator'; }
+  function storyBeatHTML(line) {
+    const narr = isNarrationLine(line);
+    return `<div class="story-beat ${narr ? 'is-narration' : 'is-dialogue'} ${line.speaker === '你' ? 'is-you' : ''}">${narr ? '' : `<span class="story-beat-who">${esc(line.speaker)}</span>`}<span class="story-beat-text">${esc(line.text)}</span></div>`;
+  }
+  function fragmentsHTML(lines, className = '') {
+    return `<div class="narration-fragments ${className}">${lines.filter(Boolean).map((line) => `<span>${esc(line)}</span>`).join('')}</div>`;
+  }
+  function runVNDialogue(lines, opts = {}) {
     return new Promise((resolve) => {
       let idx = 0, typing = false, timer = null, current = '', full = '';
       const root = getModalRoot();
@@ -321,10 +368,12 @@
       const completeTyping = () => { clearInterval(timer); typing = false; current = full; const t = $('#vn-text'); if (t) t.textContent = full; const hint = $('#vn-next'); if (hint) hint.style.visibility = 'visible'; };
       const drawLine = () => {
         const line = lines[idx]; full = line.text; current = ''; typing = true;
-        root.innerHTML = `<div class="vn-layer" id="vn-layer">
-          <button class="vn-skip" id="vn-skip">跳过序幕 ›</button>
+        const narr = isNarrationLine(line);
+        root.innerHTML = `<div class="vn-layer ${opts.className || ''} ${narr ? 'is-narration' : ''}" id="vn-layer" role="dialog" aria-modal="true" tabindex="-1">
+          ${opts.tag ? `<div class="vn-cut-tag">${esc(opts.tag)}</div>` : ''}
+          <button class="vn-skip" id="vn-skip">${esc(opts.skipLabel || '跳过序幕 ›')}</button>
           <div class="vn-box">
-            <div class="vn-speaker ${line.cls || ''}">${esc(line.speaker)}</div>
+            <div class="vn-speaker ${line.cls || ''} ${narr ? 'narrator' : ''}">${esc(line.speaker || '旁白')}</div>
             <div class="vn-text" id="vn-text"></div>
             <div class="vn-progress">${pad2(idx + 1)} / ${pad2(lines.length)}</div>
             <div class="vn-next" id="vn-next" style="visibility:hidden">点击继续 <span>▸</span></div>
@@ -332,6 +381,7 @@
         </div>`;
         ui.modal = { dismissible: false, kind: 'vn' };
         const layer = $('#vn-layer'), textEl = $('#vn-text'), skip = $('#vn-skip');
+        if (layer) { try { layer.focus({ preventScroll: true }); } catch (_) { /* focus is best-effort */ } }
         layer.addEventListener('click', () => advance());
         skip.addEventListener('click', (e) => { e.stopPropagation(); finish(); });
         if (reduced()) { completeTyping(); return; }
@@ -339,7 +389,7 @@
         timer = setInterval(() => {
           i++; current = full.slice(0, i); const t = $('#vn-text'); if (t) t.textContent = current;
           if (i >= full.length) { completeTyping(); sfx('hover'); }
-        }, 25);
+        }, opts.speed || 25);
       };
       const advance = () => {
         if (typing) { completeTyping(); return; }
@@ -348,6 +398,25 @@
       };
       ui.vnNext = advance; ui.vnSkip = finish;
       drawLine();
+    });
+  }
+  function runIntroDialogue() {
+    return runVNDialogue(D.INTRO_LINES, { skipLabel: '跳过序幕 ›' });
+  }
+  function tableReturnLines(kind, stage, cleared) {
+    const pool = D.RETURN_LINES[kind] || D.RETURN_LINES.win;
+    const base = pickLine(pool).map((line) => ({ ...line }));
+    if (kind === 'cleared' || cleared) return base;
+    const stagePool = D.RETURN_STAGE_LINES[stage];
+    if (stagePool && stagePool.length) {
+      // Insert a story-layer-aware line just before the closing beat, so every return feels a little different.
+      base.splice(Math.max(1, base.length - 1), 0, { speaker: '旁白', text: pickLine(stagePool) });
+    }
+    return base;
+  }
+  function runReturnDialogue(kind, stage, cleared) {
+    return runVNDialogue(tableReturnLines(kind, stage, cleared), {
+      skipLabel: '直接回酒桌 ›', tag: 'BACK TO THE TABLE · 回到酒桌', className: 'is-return', speed: 23,
     });
   }
   function showTutorialModal() {
@@ -389,6 +458,7 @@
   function refreshGame(opts = {}) { renderGame(opts); }
   function renderGame(opts = {}) {
     if (!engine.run) return;
+    resetResolutionUI();
     renderHud();
     renderSideRules();
     renderOfferAndGlasses();
@@ -413,6 +483,12 @@
   }
   function hideSpeech() { clearTimeout(ui.speechTimer); if (dom.speech) { dom.speech.classList.add('is-empty'); dom.speech.textContent = ''; } }
   function say(kind) { const line = engine.getDialogue(kind); setSpeech(line); }
+  function sayRoundStart() {
+    const run = engine.run; if (!run) return;
+    const pR = run.player.max ? run.player.int / run.player.max : 0;
+    const fR = run.femme.max ? run.femme.int / run.femme.max : 0;
+    say(pR >= 0.72 ? 'playerHigh' : fR >= 0.62 ? 'femmeHigh' : 'pick');
+  }
   function renderHud() {
     const run = engine.run, save = engine.save;
     if (!run) return;
@@ -422,13 +498,27 @@
     setText('femme-int', f.int); setText('femme-max', f.max);
     const pR = p.max > 0 ? clamp(p.int / p.max, 0, 1) : 1;
     const fR = f.max > 0 ? clamp(f.int / f.max, 0, 1) : 1;
+    const playerDanger = p.int < p.max && pR >= 0.8;
+    if (dom.drunkVignette) dom.drunkVignette.classList.toggle('player-danger', playerDanger);
+    if (dom.playerHud) dom.playerHud.classList.toggle('is-danger', playerDanger);
     if (dom.playerBar) { dom.playerBar.style.width = (pR * 100).toFixed(1) + '%'; dom.playerBar.classList.toggle('is-critical', pR >= 0.74); }
     if (dom.femmeBar) { dom.femmeBar.style.width = (fR * 100).toFixed(1) + '%'; dom.femmeBar.classList.toggle('is-critical', fR >= 0.74); }
-    setText('player-status', p.int >= p.max ? '吐了…' : pR >= .86 ? '濒临呕吐' : pR >= .66 ? '脚步发软' : pR >= .36 ? '上头了' : pR > 0 ? '微醺' : '清醒');
-    setText('femme-status', f.int >= f.max ? '吐魂啦♡' : fR >= .78 ? '摇摇欲坠' : fR >= .54 ? '醉眼朦胧' : fR >= .28 ? '有点上头' : '游刃有余');
+    const pState = p.int >= p.max ? '吐了…' : pR >= .86 ? '濒临呕吐' : pR >= .66 ? '脚步发软' : pR >= .36 ? '上头了' : pR > 0 ? '微醺' : '清醒';
+    const fState = f.int >= f.max ? '吐魂啦♡' : fR >= .78 ? '摇摇欲坠' : fR >= .54 ? '醉眼朦胧' : fR >= .28 ? '有点上头' : '游刃有余';
+    setText('player-status', pState);
+    setText('femme-status', fState);
     const pMargin = p.max - p.int - 1, fMargin = f.max - f.int - 1;
     setText('player-margin', pMargin >= 0 ? `还能再喝 ${pMargin} 点` : `超出上限 ${-pMargin} 点`);
     setText('femme-margin', fMargin >= 0 ? `还能再喝 ${fMargin} 点` : `超出上限 ${-fMargin} 点`);
+    for (const [bar, label, state, int, max, margin] of [[dom.playerBar, '你的醉意', pState, p.int, p.max, pMargin], [dom.femmeBar, '鲸汐·米露的醉意', fState, f.int, f.max, fMargin]]) {
+      if (!bar) continue;
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-label', label);
+      bar.setAttribute('aria-valuemin', '0');
+      bar.setAttribute('aria-valuemax', String(max));
+      bar.setAttribute('aria-valuenow', String(Math.min(int, max)));
+      bar.setAttribute('aria-valuetext', `${int} / ${max}，${state}，${margin >= 0 ? `还能再喝 ${margin} 点` : `超出上限 ${-margin} 点`}`);
+    }
     const need = engine.xpNeeded();
     setText('player-level', 'LV.' + save.level);
     setText('player-xp', need ? `EXP ${save.xp} / ${need}` : 'EXP MAX');
@@ -439,7 +529,8 @@
     renderCandles();
     renderPhaseSteps();
     const ratio = Math.max(pR, fR);
-    if (dom.drunkVignette) dom.drunkVignette.style.opacity = String(clamp((ratio - .58) * 0.85, 0, .55));
+    const vigOpacity = clamp((ratio - .58) * 0.85, 0, .55);
+    if (dom.drunkVignette) dom.drunkVignette.style.opacity = String(playerDanger ? Math.max(vigOpacity, .5) : vigOpacity);
     if (fx) fx.setPower(clamp(.35 + ratio * .45, .25, .9));
   }
   function setText(id, value) { const el = document.getElementById(id); if (el) el.textContent = String(value); }
@@ -509,10 +600,7 @@
     return `<div class="offer-card offer-cards-enter" style="--liq:${d.liquid};--deep:${d.deep}" aria-label="${esc(d.name)}，酒精度 ${abv}">
       <span class="offer-tag ${isSpecial ? 'special' : ''}">${isSpecial ? '罪之特调 · ' + D.SINS[d.sin].name : esc(d.tag)}</span>
       <span class="offer-abv ${abv < 0 ? 'negative' : ''}">${abv > 0 ? '+' : ''}${abv}<small>°</small></span>
-      <div class="offer-bottle">
-        <span class="bcap"></span><span class="bneck"></span><span class="bshoulder"></span>
-        <span class="bbody"><i class="blabel">${esc(d.stamp)}</i><em class="bstamp">DEMON SPIRITS</em></span>
-      </div>
+      <div class="offer-bottle">${Art.bottleSVG(d, i)}</div>
       <span class="offer-name">${esc(d.name)}</span>
       <span class="offer-sub">${esc(d.en)}${isSpecial ? ' · 饮后必得酒诡' : ''}</span>
     </div>`;
@@ -522,11 +610,12 @@
     if (ui.targeting) {
       const info = engine.cardInfo(ui.targeting.uid ? engine.run.player.hand.find((c) => c.uid === ui.targeting.uid) : null);
       const type = ui.targeting.type;
-      if (type === 'check') return `<b>查验</b> · 点击一杯酒，让火焰揭露它的度数`;
+      if (type === 'check') return `<b>查验</b> · 点击一杯酒，让火焰照出它的酒品与度数`;
       if (type === 'demons-blessing') return `<b>恶魔的祝福</b> · 点击一杯酒，让它变得更烈`;
       if (type === 'heaven-or-hell') return `<b>天堂地狱</b> · 点击一杯酒，掷出命运的硬币`;
     }
     if (run.selectionMode === 'double') return `选 <b>两杯</b> 给自己 · 剩下的那杯归米露（${run.selected.length}/2）`;
+    if (run.selectionMode === 'pukey') return `选 <b>一杯</b> 给自己 · 本回合醉意将全部转嫁给米露（${run.selected.length}/1）`;
     if (run.selectionMode === 'bell') return `选 <b>一杯</b> 给自己 · 其余两杯都归米露（${run.selected.length}/1）`;
     if (run.selectionMode === 'smash') return `选 <b>一杯</b> 砸碎 · 这回合你不喝，米露仍会选一杯（${run.selected.length}/1）`;
     if (run.selected.length === 1) return `已选中这杯 · 按 <b>Enter</b> 或点右侧按钮干杯`;
@@ -579,7 +668,8 @@
       const abv = g.abv;
       const inChoiceMode = run.phase === 'select' && run.selectionMode !== 'normal';
       let label = '选这杯';
-      if (targeting) label = ui.targeting.type === 'demons-blessing' && abv <= 0 ? '无法祝福' : '点这杯';
+      if (targeting) label = '点这杯';
+      else if (run.selectionMode === 'pukey') label = selected ? '就喝这杯 · 转嫁' : '选这杯 · 转嫁';
       else if (run.selectionMode === 'double') {
         if (selected) label = run.playerIdx ? '你 · 双杯' : '你喝这杯';
         else label = run.selected.length >= 2 ? '点此换一杯' : '再选一杯';
@@ -588,10 +678,14 @@
       else if (selected) label = '就喝这杯';
       const cls = ['glass-choice', selected ? 'is-selected' : '', revealed ? 'is-revealed' : '', (targeting || inChoiceMode) ? 'is-targetable' : '', abv <= 0 && revealed ? 'is-water' : ''].filter(Boolean).join(' ');
       const badge = revealed ? `${abv > 0 ? '+' : ''}${abv}<small>°</small>` : '?';
-      return `<button class="${cls}" data-glass-index="${i}" type="button" aria-label="${revealed ? '这杯酒精度 ' + abv : '一杯未知度数的酒'}">
+      const known = revealed ? D.DRINKS[g.drinkId] : null;
+      const kind = known ? `<span class="glass-kind">${esc(known.name)}</span>` : '';
+      const aria = revealed ? `第 ${i + 1} 杯，${known ? known.name + '，' : ''}酒精度 ${abv}` : '一杯未知酒品与度数的酒';
+      return `<button class="${cls}" data-glass-index="${i}" type="button" aria-label="${esc(aria)}">
         <span class="glass-flame">${ico('flame')}</span>
         <span class="glass-badge ${revealed ? '' : 'q'}">${badge}</span>
         <span class="glass-visual">${glassSVG(g, i)}</span>
+        ${kind}
         <span class="glass-label">${esc(label)}</span>
       </button>`;
     }).join('');
@@ -669,6 +763,7 @@
       if (mode === 'double') { main = '双杯双饮'; sub = 'YOU DRINK TWO · 两杯都归你'; }
       else if (mode === 'bell') { main = '摇响魔钟'; sub = 'BELL OF CONFUSION · 余下两杯归她'; }
       else if (mode === 'smash') { main = '砸碎这杯'; sub = 'BREAK THE GLASS · 这回合你不喝'; }
+      else if (mode === 'pukey') { main = '干杯 · 转嫁'; sub = 'PUKEY KISS · 本回合醉意全归她'; }
       let hint = run.selected.length === needCount ? '按 <span class="kbd">Enter</span> 也可以确认' : (mode === 'double' ? `已选 ${run.selected.length}/2 杯` : '点击一杯酒，或按 1 / 2 / 3');
       if (ui.targeting) hint = '<b>选择目标</b> · 点击一杯酒 · <span class="kbd">Esc</span> 取消';
       html = `<button class="cta-btn ${mode === 'smash' ? 'secondary' : ''}" type="button" data-action="confirm" ${(!ok || ui.busy || ui.targeting) ? 'disabled' : ''}>
@@ -771,6 +866,12 @@
     hero.classList.toggle('is-blushing', mood === 'drunk' || mood === 'cry' || mood === 'grin');
     const wrap = hero.parentElement;
     if (wrap) wrap.classList.toggle('drunk-wobble', (mood === 'drunk' || mood === 'cry') && !reduced());
+    if (engine.run && ui.scene === 'game') {
+      const p = engine.run.player, f = engine.run.femme;
+      const pR = p.max > 0 ? p.int / p.max : 0, fR = f.max > 0 ? f.int / f.max : 0;
+      const heat = Math.max(pR, fR, (mood === 'drunk' || mood === 'cry' || mood === 'grin') ? 0.72 : 0);
+      audio.setHeat(clamp(heat, 0, 1));
+    } else audio.setHeat(0);
   }
   function setMoodTemp(mood) { ui.moodOverride = mood; if (dom.hero) dom.hero.dataset.mood = mood; }
   function clearMoodTemp() { ui.moodOverride = null; refreshMood(); }
@@ -811,7 +912,7 @@
     });
     dom.handZone.addEventListener('mouseover', (e) => {
       const cardEl = e.target.closest('.hand-card'); if (!cardEl) return;
-      if (ui.hoverUid !== cardEl.dataset.uid) { ui.hoverUid = cardEl.dataset.uid; sfx('hover'); updateInspect(); }
+      if (ui.hoverUid !== cardEl.dataset.uid) { ui.hoverUid = cardEl.dataset.uid; sfx('hover-card'); updateInspect(); }
     });
     dom.handZone.addEventListener('mouseleave', () => { if (ui.hoverUid) { ui.hoverUid = null; updateInspect(); } });
     dom.glassesZone.addEventListener('click', (e) => {
@@ -819,7 +920,7 @@
       onGlassClick(Number(g.dataset.glassIndex));
     });
     dom.glassesZone.addEventListener('mouseover', (e) => {
-      const g = e.target.closest('.glass-choice'); if (g) sfx('hover');
+      const g = e.target.closest('.glass-choice'); if (g) sfx('hover-glass');
     });
     dom.actionDock.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]'); if (!btn || btn.disabled) return;
@@ -836,19 +937,20 @@
   // ---------------------------------------------------------------------------
   function onKeyDown(e) {
     const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (ui.modal) {
+      if (e.key === 'Tab') { trapModalFocus(e); return; }
       if (ui.modal.kind === 'vn') {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (ui.vnNext) ui.vnNext(); }
         else if (e.key === 'Escape') { if (ui.vnSkip) ui.vnSkip(); }
       } else if (e.key === 'Escape' && ui.modal.dismissible) { sfx('back'); closeModal(); }
       return;
     }
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (ui.endingOpen) return;
     if (ui.scene === 'game') {
       if (e.key === 'Escape') {
         if (ui.targeting) { ui.targeting = null; sfx('cancel'); renderGame(); updateInspect(); }
-        else if (!ui.busy && engine.run && engine.run.phase === 'select' && engine.run.selectionMode === 'normal' && engine.run.selected.length) { engine.clearSelection(); sfx('cancel'); renderGame(); }
+        else if (!ui.busy && engine.run && engine.run.phase === 'select' && ['normal', 'pukey'].includes(engine.run.selectionMode) && engine.run.selected.length) { engine.clearSelection(); sfx('cancel'); renderGame(); }
         else if (!ui.busy) { sfx('open'); openPauseMenu(); }
         return;
       }
@@ -875,12 +977,12 @@
     if (!el) return;
     el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
     const v = el.querySelector('.hud-value'); if (v) { v.classList.remove('pop'); void v.offsetWidth; v.classList.add('pop'); }
-    setTimeout(() => el.classList.remove('bump'), 460);
+    setTimeout(() => el.classList.remove('bump'), pace(460));
   }
   function jiggleCard(uid) {
     const el = dom.handZone.querySelector(`[data-uid="${uid}"]`); if (!el) return;
     el.style.animation = 'smallShake .28s ease';
-    setTimeout(() => { if (el) el.style.animation = ''; }, 320);
+    setTimeout(() => { if (el) el.style.animation = ''; }, pace(320));
   }
   function onHandCardClick(uid) {
     if (ui.busy || !engine.run) return;
@@ -909,14 +1011,14 @@
       const names = { 'double-fist': '双杯双饮', 'bell-of-confusion': '错乱之钟', 'breakthrough': '碎杯破局', 'pukey-kiss': '呕吐之吻' };
       if (res.pukey) {
         sfx('magic'); setMoodTemp('grin');
-        setSpeech('这一回合的醉意……全都归你哦，亲爱的。');
+        setSpeech(engine.getDialogue('kiss'));
         toast('「呕吐之吻」生效 · 选一杯酒，本回合得到的醉意将全部转嫁给她。', 'good', 3100);
       } else if (res.mode === 'double') {
-        sfx('card'); toast('「双杯双饮」· 选择两杯酒给自己；剩下的一杯才归她。', 'info', 2700);
+        sfx('card'); setSpeech(engine.getDialogue('double')); toast('「双杯双饮」· 选择两杯酒给自己；剩下的一杯才归她。', 'info', 2700);
       } else if (res.mode === 'bell') {
-        sfx('bell'); toast('「错乱之钟」· 选一杯给自己；钟声响起，剩下两杯都归她。', 'info', 3000);
+        sfx('bell'); setSpeech(engine.getDialogue('bell')); toast('「错乱之钟」· 选一杯给自己；钟声响起，剩下两杯都归她。', 'info', 3000);
       } else if (res.mode === 'smash') {
-        sfx('card'); toast(`「碎杯破局」· 选一杯砸碎${res.extraChecks ? `；下次抽牌额外获得 ${res.extraChecks} 张查验` : ''}。`, 'info', 3000);
+        sfx('card'); setSpeech(engine.getDialogue('smash')); toast(`「碎杯破局」· 选一杯砸碎${res.extraChecks ? `；下次抽牌额外获得 ${res.extraChecks} 张查验` : ''}。`, 'info', 3000);
       }
       renderGame(); updateInspect(); refreshMood();
       return;
@@ -929,16 +1031,19 @@
         fx.burst(195, 175, { count: 20, colors: ['#c5f4ff', '#7bdcff', '#fff'], kinds: ['shard', 'spark'], speed: 250, gravity: 350, size: 7 });
         fx.text(195, 292, `醉意 −${res.event.intBefore - res.event.intAfter}`, { color: '#a9edff', size: 34 });
         fx.text(195, 334, `上限 −${res.event.maxBefore - res.event.maxAfter}`, { color: '#b4f3ff', size: 28, delay: .22 });
-        toast(`冰锥刺下 · 醉意 −${res.event.intBefore - res.event.intAfter}，醉意上限永久 −${res.event.maxBefore - res.event.maxAfter}。`, 'info', 2900);
-        if (res.event.uses === 2) toast('寒意已经钻进骨头……再用一次「冷静」，你会「自污」。', 'warn', 3500);
+        toast(`冰锥刺下 · 醉意 −${res.event.intBefore - res.event.intAfter}，醉意上限永久 −${res.event.maxBefore - res.event.maxAfter}（跨局保留）。`, 'info', 3200);
+        if (res.event.maxAfter > 0 && res.event.maxAfter <= 6) toast(`寒意已经钻进骨头……上限只剩 ${res.event.maxAfter}，降到 0 就会「自污」。`, 'warn', 3500);
         renderGame(); updateInspect();
+        setSpeech(engine.getDialogue('cool'));
       } else if (res.kind === 'doping') {
         sfx('card'); renderGame(); updateInspect();
         toast(`「兴奋剂」· 已生成 ${res.createdCount} 张「恶魔之肝 Lv.${res.liverLevel}」，接下来每次饮酒醉意 −${res.liverLevel}。`, res.createdCount ? 'good' : 'info', 3200);
+        setSpeech(engine.getDialogue('doping'));
       } else if (res.kind === 'resetting-shot') {
         sfx('magic'); flashScreen('#b5ffe4');
         toast(`「重置一饮」· ${res.replaced} 张手牌已换成新的命运${res.addedCheck ? '，额外获得 1 张「查验」' : ''}。`, 'good', 3100);
         renderGame(); updateInspect();
+        setSpeech(engine.getDialogue('resetting'));
       } else { renderGame(); updateInspect(); }
       refreshMood();
     }
@@ -963,23 +1068,26 @@
           fx.burst(p.x, p.y - 58, { count: 15, colors: ['#ffe08a', '#ff9a5f', '#fff5c7'], kinds: ['spark', 'flame'], speed: 210, gravity: -70, size: 6 });
           fx.text(p.x, p.y - 54, `${gp.abv > 0 ? '+' : ''}${gp.abv}°`, { color: gp.abv < 0 ? '#9deeff' : '#ffe19c', size: 42, delay: k * .1 });
         });
-        if (res.extra) { toast('查验成功 · 火焰多照亮了一只杯子', 'good', 2100); setSpeech('……你居然还多看见了一只杯子。运气不错嘛。'); }
-        else setSpeech(engine.getDialogue('pick'));
+        const seenNow = res.revealed.map((gi) => {
+          const gp = engine.run.glasses[gi]; const d = D.DRINKS[gp.drinkId];
+          return `第 ${gi + 1} 杯「${d.name}」${gp.abv > 0 ? '+' : ''}${gp.abv}°`;
+        }).filter(Boolean);
+        if (seenNow.length) toast(`查验 · ${seenNow.join(' · ')}${res.extra ? ' · 火焰多照亮了一只杯子' : ''}`, 'good', res.extra ? 3000 : 2400);
+        setSpeech(engine.getDialogue(res.extra ? 'checkExtra' : 'check'));
       } else if (res.kind === 'demons-blessing') {
         sfx('magic'); flashScreen('#ffe6a9');
         fx.burst(c.x, c.y - 38, { count: 26, colors: ['#ffe37f', '#ff9b5d', '#fff0c2'], kinds: ['star', 'spark', 'heart'], speed: 300, gravity: 150, size: 8 });
-        fx.text(c.x, c.y - 56, `${res.before}° → ${res.after}°`, { color: '#ffe38d', size: 39 });
+        fx.text(c.x, c.y - 56, `${res.before}° → ${res.after}°`, { color: res.after < 0 ? '#9deeff' : '#ffe38d', size: 39 });
         if (res.reached99) { sfx('overkill'); toast('<b>99°！</b> 连米露都倒吸了一口凉气。“这、这一杯，连深海都不敢接啦！”', 'coin', 3500); }
-        setSpeech('哇哦……你是真的想把我灌醉呀。');
+        setSpeech(engine.getDialogue(res.after < 0 ? 'blessWater' : 'blessing'));
       }
       renderGame(); updateInspect(); refreshMood();
       return;
     }
     const sel = engine.selectGlass(index);
     if (!sel.ok) return;
-    sfx('select'); ui.hoverUid = null;
+    sfx(engine.run.selected.includes(index) ? 'select' : 'cancel'); ui.hoverUid = null;
     renderGame(); updateInspect();
-    if (engine.run.selectionMode === 'normal' && engine.run.selected.length === 1) sfx('hover');
   }
   function onDockAction(action) {
     if (ui.busy) return;
@@ -1000,6 +1108,7 @@
     ui.lastHandSig = null; renderGame(); updateInspect();
     if (res.free) toast('换了一批新酒 · 本回合首次更换免费', 'good', 1900);
     else toast(`换了一批新酒 · 支付 ${res.cost} 枚筹码`, 'coin', 2000);
+    setSpeech(engine.getDialogue('reroll'));
   }
   async function lockOfferFlow() {
     if (ui.busy || !engine.run || engine.run.phase !== 'offer') return;
@@ -1008,53 +1117,173 @@
     ui.targeting = null; ui.hoverUid = null; setBusy(true);
     ui.pourAnim = true; ui.dealNext = true; ui.lastHandSig = null;
     renderGame();
-    sfx('pour'); setTimeout(() => sfx('clink-small'), 240); setTimeout(() => sfx('clink-small'), 610);
+    sfx('pour'); setTimeout(() => sfx('clink-small'), pace(280)); setTimeout(() => sfx('clink-small'), pace(720));
+    setTimeout(() => sfx('swoosh'), pace(120));
     fx.coinBurst(1320, 48, 7);
     toast(`酒单锁定 · 本杯筹码 +${res.reward} 已到手`, 'coin', 2200);
-    await sleep(reduced() ? 60 : 980);
+    await sleep(reduced() ? 60 : 1100);
     ui.pourAnim = false; ui.lastHandSig = null;
     setBusy(false);
     renderGame(); updateInspect(); refreshMood();
-    say('pick');
+    sayRoundStart();
   }
   async function confirmSelectionFlow() {
     if (ui.busy || !engine.run || engine.run.phase !== 'select' || ui.targeting) return;
     const res = engine.resolveRound();
     if (!res.ok) { sfx('deny'); toast(esc(res.reason), 'warn', 2000); return; }
-    sfx('select'); ui.targeting = null; ui.hoverUid = null; ui.lastHandSig = null;
+    sfx('confirm'); ui.targeting = null; ui.hoverUid = null; ui.lastHandSig = null;
     setBusy(true);
+    dom.stage.classList.add('is-resolving');
     try {
       await animateResolution(res);
     } catch (err) {
       console.error('resolution animation error', err);
     }
+    resetResolutionUI();
     await handleResolutionEnd(res);
   }
   function waapi(el, frames, opts) {
     if (!el || !el.animate || reduced()) return Promise.resolve();
     try { return el.animate(frames, opts).finished.catch(() => {}); } catch (_) { return Promise.resolve(); }
   }
+  function signedDelta(n) { return `${n > 0 ? '+' : ''}${n}`; }
+  function resetResolutionUI() {
+    if (dom.stage) dom.stage.classList.remove('is-resolving');
+    const layer = dom.resolutionLayer; if (!layer) return;
+    layer.classList.remove('is-on');
+    layer.innerHTML = '';
+    delete layer.dataset.outcome;
+  }
+  function ledgerDrinkRow(idx) {
+    const g = engine.run.glasses[idx];
+    const d = D.DRINKS[g.drinkId] || D.DRINKS.hellmouth;
+    return `<div class="res-drink" style="--liq:${d.liquid};--deep:${d.deep}">
+      <span class="res-cup">${ico('goblet')}</span>
+      <span class="res-drink-main"><em>第 ${idx + 1} 杯</em><strong>${esc(d.name)}</strong></span>
+      <span class="res-abv">${signedDelta(g.abv)}°</span>
+    </div>`;
+  }
+  function showResolutionLedger(res) {
+    const layer = dom.resolutionLayer; if (!layer) return;
+    const run = engine.run;
+    const playerRows = res.playerIdx.length
+      ? res.playerIdx.map(ledgerDrinkRow).join('')
+      : `<div class="res-drink res-none"><span class="res-cup">${ico('brokenGlass')}</span><span class="res-drink-main"><em>本轮休战</em><strong>${res.smashedIdx !== null ? '砸碎了第 ' + (res.smashedIdx + 1) + ' 杯' : '没有入口'}</strong></span><span class="res-abv">0°</span></div>`;
+    const femmeRows = res.femmeIdx.length
+      ? res.femmeIdx.map(ledgerDrinkRow).join('')
+      : `<div class="res-drink res-none"><span class="res-cup">${ico('goblet')}</span><span class="res-drink-main"><em>轮空</em><strong>这轮没喝到</strong></span><span class="res-abv">0°</span></div>`;
+    const left = [];
+    for (const idx of res.unusedIdx) {
+      const g = run.glasses[idx]; const d = D.DRINKS[g.drinkId] || {};
+      left.push(`第 ${idx + 1} 杯 · ${esc(d.name || '未知之酒')} <small>${signedDelta(g.abv)}°</small> 留在了桌上`);
+    }
+    if (res.smashedIdx !== null) {
+      const g = run.glasses[res.smashedIdx]; const d = D.DRINKS[g.drinkId] || {};
+      left.push(`第 ${res.smashedIdx + 1} 杯 · ${esc(d.name || '未知之酒')} 被砸碎了`);
+    }
+    const leftover = left.length ? left.join('<i>·</i>') : '三杯都有了下落，一滴不剩。';
+    const marks = [];
+    if (res.redirected) marks.push(`呕吐之吻 · 醉意 ${signedDelta(res.redirected)} 转嫁给米露`);
+    if (res.bellFailed) marks.push('错乱之钟 · 哑火');
+    if (res.bellSuccess) marks.push('错乱之钟 · 两杯全部归她');
+    if (res.halving) marks.push('双杯双饮 · 酒量减半');
+    if (res.decree && res.femmeIdx.length) marks.push('恶魔敕令 · 反向生效');
+    if (res.lastCallSaved) marks.push('最后点单 · 米露被拉回上限 −6');
+    if (res.femmeBlessingPenalty > 0) marks.push(`米露的祝福 · 你的上限 −${res.femmeBlessingPenalty}`);
+    if (res.badBuzz > 0) marks.push(`烂醉 · 醉意 +${res.badBuzz}`);
+    if (res.liver > 0) marks.push(`护肝 · 醉意 −${res.liver}`);
+    const markHtml = marks.slice(0, 4).map((m) => `<span>${esc(m)}</span>`).join('');
+    const outcomeText = res.outcome === 'win' ? '你赢了 · 她吐了' : res.outcome === 'loss' ? '你输了 · 这局翻篇' : res.outcome === 'draw' ? '平局 · 再开一轮' : '下一轮 · 继续入席';
+    const pScore = res.redirected ? `入口 · 醉意 ${signedDelta(res.redirected)} → 米露` : `醉意 ${signedDelta(res.playerGain)}`;
+    layer.dataset.outcome = res.outcome;
+    layer.innerHTML = `<div class="resolution-ledger">
+      <div class="res-top">
+        <span class="res-kicker">ROUND ${run.round} · WHO DRANK WHAT</span>
+        <strong class="res-title">这轮，谁喝了哪杯？</strong>
+        <span class="res-outcome">${esc(outcomeText)}</span>
+      </div>
+      <div class="res-main">
+        <div class="res-side res-side-player">
+          <div class="res-side-head"><span class="res-owner"><b>YOU</b> 你喝了</span><span class="res-score">${pScore}</span></div>
+          <div class="res-drinks">${playerRows}</div>
+        </div>
+        <div class="res-mid" aria-hidden="true">${ico('arrowRight')}</div>
+        <div class="res-side res-side-femme">
+          <div class="res-side-head"><span class="res-owner"><b>MIRU</b> 米露喝了</span><span class="res-score">醉意 ${signedDelta(res.femmeDelta)}</span></div>
+          <div class="res-drinks">${femmeRows}</div>
+        </div>
+      </div>
+      <div class="res-foot">
+        <div class="res-leftover">${leftover}</div>
+        <div class="res-marks">${markHtml}</div>
+      </div>
+    </div>`;
+    void layer.offsetWidth; layer.classList.add('is-on');
+  }
 
   // ---------------------------------------------------------------------------
   //  Round resolution animation
   // ---------------------------------------------------------------------------
+  function playerDrinkImpact(res) {
+    if (!res || !res.playerIdx || !res.playerIdx.length || res.redirected) return;
+    const before = res.before || {}, after = res.after || {};
+    const runPlayer = engine.run && engine.run.player;
+    const afterInt = Number.isFinite(after.playerInt) ? after.playerInt : (runPlayer ? runPlayer.int : 0);
+    const afterMax = Number.isFinite(after.playerMax) ? after.playerMax : (runPlayer ? runPlayer.max : 0);
+    const beforeInt = Number.isFinite(before.playerInt) ? before.playerInt : 0;
+    const beforeMax = Number.isFinite(before.playerMax) ? before.playerMax : afterMax;
+    const afterRatio = afterMax > 0 ? afterInt / afterMax : 0;
+    const beforeRatio = beforeMax > 0 ? beforeInt / beforeMax : 0;
+    const gain = Number(res.playerGain) || 0;
+    const pp = playerFloatPos();
+    if (gain < 0) {
+      playerImpactLayer('105,226,255', 0.55, 980);
+      if (!reduced() && fx) {
+        fx.shockwave(pp.x, pp.y, { color: '#88e6ff', endRadius: 360, duration: 1.0, lineWidth: 4.5 });
+        fx.burst(pp.x, pp.y + 18, { count: 14, colors: ['#c3f7ff', '#7ee5ff', '#fff'], kinds: ['bubble', 'spark'], speed: 230, gravity: 300, life: 1.35, size: 6.5 });
+      }
+      return;
+    }
+    if (!(gain > 0)) return;
+    const crossedDanger = beforeRatio < 0.8 && afterRatio >= 0.8;
+    let tier = 1;
+    if (gain >= 5 || afterRatio >= 0.64) tier = 2;
+    if (gain >= 8 || afterRatio >= 0.8 || crossedDanger) tier = 3;
+    const palette = tier === 3
+      ? ['255,91,71', '#ffb59b', '#ff7963']
+      : tier === 2 ? ['255,162,94', '#ffd0a0', '#ffbb79'] : ['255,206,128', '#ffe6b5', '#ffd996'];
+    playerImpactLayer(palette[0], tier === 3 ? 0.96 : tier === 2 ? 0.84 : 0.55, tier === 3 ? 1500 : tier === 2 ? 1200 : 900);
+    if (!reduced() && fx) {
+      fx.shockwave(pp.x, pp.y + 8, { color: palette[1], endRadius: tier === 3 ? 680 : tier === 2 ? 530 : 350, duration: tier === 3 ? 1.4 : tier === 2 ? 1.2 : 0.98, lineWidth: tier === 3 ? 7 : tier === 2 ? 5 : 4 });
+      if (tier >= 2) fx.shockwave(pp.x, pp.y + 8, { color: palette[2], endRadius: tier === 3 ? 500 : 370, duration: tier === 3 ? 1.15 : 0.9, lineWidth: tier === 3 ? 3 : 2.5 });
+      fx.burst(pp.x + 6, pp.y + 20, { count: tier === 3 ? 32 : tier === 2 ? 22 : 12, colors: [palette[1], palette[2], '#fff0d0'], kinds: ['bubble', 'spark', 'spark'], speed: tier === 3 ? 460 : tier === 2 ? 360 : 250, gravity: 560, life: 1.6, size: 6 + tier });
+    }
+    if (res.outcome === 'ongoing') {
+      if (tier === 3) shakeStage('hard'); else if (tier === 2) shakeStage('medium'); else if (gain >= 2) shakeStage('soft');
+    } else if (res.outcome === 'win' && !res.overkill && tier === 3) {
+      shakeStage('hard');
+    }
+    if (crossedDanger) fx.text(pp.x, pp.y + 88, '醉意越过危险线', { color: '#ffb394', size: 27, delay: .28, life: 2.1 });
+  }
+
   async function animateResolution(res) {
     const run = engine.run;
     const glassEls = $$('.glass-choice', dom.glassesZone);
+    if (dom.resolutionLayer) { dom.resolutionLayer.classList.remove('is-on'); dom.resolutionLayer.innerHTML = ''; }
     glassEls.forEach((el) => el.classList.add('is-disabled'));
     glassEls.forEach((el, i) => {
       const g = run.glasses[i];
       const label = el.querySelector('.glass-label'), badge = el.querySelector('.glass-badge');
-      el.classList.remove('is-targetable');
-      if (g.consumer && g.consumer !== 'unused' && g.consumer !== 'smashed') {
-        el.classList.add('is-revealed');
-        if (badge) { badge.classList.remove('q'); badge.innerHTML = `${g.abv > 0 ? '+' : ''}${g.abv}<small>°</small>`; badge.classList.add('bump'); }
-      }
+      el.classList.remove('is-targetable', 'is-selected', 'is-unused', 'is-revealed');
+      el.classList.add('is-revealed');
+      if (badge) { badge.classList.remove('q'); badge.innerHTML = `${g.abv > 0 ? '+' : ''}${g.abv}<small>°</small>`; badge.classList.add('bump'); badge.style.animationDelay = `${i * 55}ms`; }
       if (g.consumer === 'unused') { el.classList.add('is-unused'); if (label) label.textContent = '留在桌上'; }
       else if (g.consumer === 'smashed') { el.classList.add('is-unused'); if (label) label.textContent = '砸碎！'; }
-      else if (g.consumer === 'player') { el.classList.add('is-selected'); if (label) label.textContent = res.mode === 'double' ? '你 · 双杯' : (res.redirected ? '你 · 吻她' : '你 · 喝掉'); }
-      else if (g.consumer === 'femme') { if (label) label.textContent = res.bellSuccess ? '她 · 两杯' : '她 · 喝掉'; }
+      else if (g.consumer === 'player') { el.classList.add('is-selected'); if (label) label.textContent = res.mode === 'double' ? '你 · 双杯' : (res.redirected ? '你 · 转嫁' : '你 · 喝掉'); }
+      else if (g.consumer === 'femme') { el.classList.add('is-consumed-femme'); if (label) label.textContent = res.bellSuccess ? '米露 · 两杯' : '米露 · 喝掉'; }
     });
+    [0, 70, 140].forEach((d) => setTimeout(() => sfx('reveal'), pace(d)));
+    await sleep(reduced() ? 0 : 180);
     if (res.smashedIdx !== null && glassEls[res.smashedIdx]) {
       const p = glassCenter(res.smashedIdx);
       sfx('smash'); fx.shatter(p.x, p.y - 18); flashScreen('#e8fcff'); shakeStage('soft');
@@ -1064,27 +1293,44 @@
       ], { duration: 330, easing: 'ease-in', fill: 'forwards' });
       await sleep(reduced() ? 10 : 110);
     }
+    const addOwner = (idx, kind, owner, act, order = 0) => {
+      const el = glassEls[idx]; if (!el) return;
+      el.querySelectorAll('.glass-owner-tag').forEach((tag) => tag.remove());
+      const tag = document.createElement('span');
+      tag.className = `glass-owner-tag owner-${kind}`;
+      tag.style.setProperty('--tag-delay', `${order * 90}ms`);
+      tag.innerHTML = `<b>${esc(owner)}</b>${act ? `<i>${esc(act)}</i>` : ''}`;
+      el.appendChild(tag);
+    };
+    res.playerIdx.forEach((idx, order) => addOwner(idx, 'player', '你', res.mode === 'double' ? '双杯' : (res.redirected ? '转嫁' : '喝下'), order));
+    res.femmeIdx.forEach((idx, order) => addOwner(idx, 'femme', '米露', res.bellSuccess ? '两杯' : '喝掉', order));
     const moveGlass = async (idx, side, order) => {
       const el = glassEls[idx]; if (!el) return;
       el.style.zIndex = String(60 + idx);
       if (reduced()) return;
-      const dx = side === 'player' ? -168 - order * 24 : 176 + order * 24;
-      const dy = side === 'player' ? -27 : -22;
-      const rot = side === 'player' ? -24 : 24;
+      const dx = side === 'player' ? -212 - order * 26 : 216 + order * 26;
+      const dy = side === 'player' ? -42 : -36;
+      const rot = side === 'player' ? -19 : 19;
       el.style.zIndex = String(60 + idx);
       await waapi(el, [
         { transform: side === 'player' ? 'translateY(-13px) rotate(0deg) scale(1.02)' : 'translateY(0) rotate(0deg) scale(1)' },
         { transform: `translate(${dx}px, ${dy - 19}px) rotate(${rot * 0.4}deg) scale(1.07)` },
         { transform: `translate(${dx}px, ${dy}px) rotate(${rot}deg) scale(1.04)` },
-      ], { duration: 430, delay: order * 70, fill: 'forwards', easing: 'cubic-bezier(.2,.85,.3,1)' });
+      ], { duration: 580, delay: order * 90, fill: 'forwards', easing: 'cubic-bezier(.2,.85,.3,1)' });
     };
     const pMoves = res.playerIdx.map((idx, order) => moveGlass(idx, 'player', order));
     const fMoves = res.femmeIdx.map((idx, order) => moveGlass(idx, 'femme', order));
-    await sleep(reduced() ? 20 : 385);
+    if (res.playerIdx.length) setTimeout(() => sfx('handoff-you'), pace(70));
+    if (res.femmeIdx.length) setTimeout(() => sfx('handoff-femme'), pace(160));
+    if (res.playerIdx.length || res.femmeIdx.length) setTimeout(() => sfx('swoosh'), pace(40));
+    await sleep(reduced() ? 20 : 300);
+    showResolutionLedger(res);
+    sfx('round-report');
+    await sleep(reduced() ? 20 : 220);
     if (res.bellFailed) { sfx('bell-fail'); toast('魔钟哑火了……这一次没能扰乱她的选择。', 'warn', 2800); }
     if (res.bellSuccess) { sfx('bell'); flashScreen('#ffe8a4'); toast('铛——！魔钟奏效 · 她端起了剩下的两杯。', 'good', 2600); }
     if (res.playerIdx.length) sfx('gulp');
-    if (res.femmeIdx.length) { setTimeout(() => sfx('gulp'), res.playerIdx.length ? 170 : 0); if (res.femmeIdx.length > 1) setTimeout(() => sfx('gulp'), 330); }
+    if (res.femmeIdx.length) { setTimeout(() => sfx('gulp'), pace(res.playerIdx.length ? 170 : 0)); if (res.femmeIdx.length > 1) setTimeout(() => sfx('gulp'), pace(330)); }
     renderHud(); refreshMood();
     bumpHud('player'); if (res.femmeIdx.length || res.redirected) bumpHud('femme');
     const pp = playerFloatPos(), fp = femmeFloatPos();
@@ -1112,19 +1358,20 @@
       sfx('lose'); flashScreen('#d5def4'); shakeStage(res.pOverkill ? 'hard' : 'soft'); screenAnim('hit-flash', 700);
     } else if (res.outcome === 'draw') {
       sfx('bell-fail'); flashScreen('#c7f3ff'); shakeStage('soft');
-    } else if (res.playerGain >= 5 || res.femmeDelta >= 8) {
-      shakeStage('soft'); if (res.playerGain >= 5) screenAnim('hit-flash', 680);
+    } else if (res.femmeDelta >= 8) {
+      shakeStage('soft'); screenAnim('hit-flash', 680);
     }
+    playerDrinkImpact(res);
     if (res.levelsGained && res.levelsGained.length) {
       setTimeout(() => {
         sfx('levelup'); toast(`LEVEL UP → <b>Lv.${engine.save.level}</b> · 醉意上限 +1，新的酒诡力量正在苏醒。`, 'good', 3200);
-      }, 290);
+      }, pace(290));
       fx.burst(195, 132, { count: 25, colors: ['#ffe37f', '#ff9b67', '#fff'], kinds: ['star', 'spark'], speed: 260, gravity: 90, size: 7 });
     }
     await Promise.all(pMoves.concat(fMoves)).catch(() => {});
-    await sleep(reduced() ? 30 : 620);
+    await sleep(reduced() ? 800 : 1650);
     glassEls.forEach((el, i) => { if (res.unusedIdx.includes(i) && !reduced()) el.style.opacity = '0'; });
-    await sleep(reduced() ? 20 : 130);
+    await sleep(reduced() ? 20 : 180);
   }
 
   async function handleResolutionEnd(res) {
@@ -1145,7 +1392,9 @@
     const r = engine.beginNextOffer();
     if (!r.ok) { console.error('beginNextOffer failed', r); setBusy(false); return; }
     ui.lastHandSig = null; ui.moodOverride = null;
-    setBusy(false); renderGame(); updateInspect(); refreshMood(); say('offer');
+    setBusy(false); renderGame(); updateInspect(); refreshMood();
+    const pendingSpeech = ui.pendingSpeech; ui.pendingSpeech = null;
+    if (pendingSpeech) setSpeech(pendingSpeech); else say('offer');
   }
 
   // ---------------------------------------------------------------------------
@@ -1155,36 +1404,51 @@
     return new Promise((resolve) => {
       const need = engine.run.pendingDiscardCount;
       const chosen = new Set();
-      const draw = () => {
-        const playable = engine.run.player.hand.filter((c) => !['demon-liver', 'bad-buzz'].includes(c.type));
-        const cardsHtml = playable.map((c) => {
-          const info = engine.cardInfo(c);
-          const sel = chosen.has(c.uid);
-          return `<button type="button" class="discard-card ${sel ? 'selected' : ''}" data-uid="${c.uid}" style="--cc:${info.color}" aria-pressed="${sel}">${ico(info.glyph)}<strong>${esc(info.name)}</strong><small>${info.levelIndex >= 0 ? esc(info.levelLabel) : '未达门槛'} · 门槛 ${info.req}</small></button>`;
-        }).join('');
-        mountModal(`<div class="modal-card mid" style="width:860px">
-          <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">HAND SIZE LIMIT EXCEEDED · 手牌溢出</div><h2 class="modal-title">贪多嚼不烂，选牌留下</h2><p class="modal-sub">你只能带走 ${engine.handLimit()} 张可使用的酒诡。多出来的，就换成筹码吧——每弃 1 张，获得 ${engine.coinReward(2)} 枚筹码。</p></div></div>
-          <div class="modal-body"><div class="discard-grid">${cardsHtml}</div><div class="discard-meter">手牌上限 <b>${engine.handLimit()}</b> · 需要弃掉 <b>${need}</b> 张 · 已选 <b>${chosen.size}</b> 张</div></div>
-          <div class="modal-actions"><span class="modal-note">点击牌面选中或取消 · 多出来的牌会变成筹码</span><span class="spacer"></span><button class="mbtn primary" id="discard-confirm" ${chosen.size === need ? '' : 'disabled'}>${ico('check')} 弃掉这些，继续对饮</button></div>
-        </div>`, { dismissible: false, kind: 'discard' });
-        $$('.discard-card', getModalRoot()).forEach((el) => el.addEventListener('click', () => {
-          const uid = el.dataset.uid;
-          if (chosen.has(uid)) chosen.delete(uid);
-          else if (chosen.size < need) chosen.add(uid);
-          else { sfx('deny'); toast(`只能再选 ${need} 张`, 'info', 1400); return; }
-          sfx('select'); draw();
-        }));
-        $('#discard-confirm').addEventListener('click', () => {
-          if (chosen.size !== need) return;
-          const r = engine.discardOverflow([...chosen]);
-          if (!r.ok) { sfx('deny'); toast(esc(r.reason), 'warn', 2000); return; }
-          sfx('coin'); flashScreen('#ffe4a6'); fx.coinBurst(1320, 48, 10);
-          closeModal(); ui.lastHandSig = null; renderGame();
-          toast(`弃掉了 ${need} 张牌 · 获得 ${r.coinsGained} 枚筹码`, 'coin', 2200);
-          resolve(r.coinsGained);
+      const playable = engine.run.player.hand.filter((c) => !['demon-liver', 'bad-buzz'].includes(c.type));
+      const cardsHtml = playable.map((c) => {
+        const info = engine.cardInfo(c);
+        return `<button type="button" class="discard-card" data-uid="${c.uid}" style="--cc:${info.color}" aria-pressed="false">${ico(info.glyph)}<strong>${esc(info.name)}</strong><small>${info.levelIndex >= 0 ? esc(info.levelLabel) : '未达门槛'} · 门槛 ${info.req}</small></button>`;
+      }).join('');
+      const meterHtml = (n) => `手牌上限 <b>${engine.handLimit()}</b> · 需要弃掉 <b>${need}</b> 张 · 已选 <b>${n}</b> 张`;
+      mountModal(`<div class="modal-card mid" style="width:860px">
+        <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">HAND SIZE LIMIT EXCEEDED · 手牌溢出</div><h2 class="modal-title">贪多嚼不烂，选牌留下</h2><p class="modal-sub">你只能带走 ${engine.handLimit()} 张可使用的酒诡。多出来的，就换成筹码吧——每弃 1 张，获得 ${engine.coinReward(2)} 枚筹码。</p></div></div>
+        <div class="modal-body"><div class="discard-grid">${cardsHtml}</div><div class="discard-meter" id="discard-meter" aria-live="polite">${meterHtml(0)}</div></div>
+        <div class="modal-actions"><span class="modal-note">点击牌面选中或取消 · 多出来的牌会变成筹码</span><span class="spacer"></span><button class="mbtn primary" id="discard-confirm" disabled>${ico('check')} 弃掉这些，继续对饮</button></div>
+      </div>`, { dismissible: false, kind: 'discard' });
+      const root = getModalRoot();
+      const cards = $$('.discard-card', root);
+      const meter = $('#discard-meter', root), confirm = $('#discard-confirm', root);
+      let settled = false;
+      // Update classes / counters in place. Re-mounting the modal here used to restart its entrance animation on every click and caused the flicker.
+      const sync = (pulse = false) => {
+        cards.forEach((el) => {
+          const on = chosen.has(el.dataset.uid);
+          el.classList.toggle('selected', on);
+          el.setAttribute('aria-pressed', String(on));
         });
+        meter.innerHTML = meterHtml(chosen.size);
+        if (pulse) { meter.classList.remove('pulse'); void meter.offsetWidth; meter.classList.add('pulse'); }
+        confirm.disabled = chosen.size !== need;
       };
-      draw();
+      cards.forEach((el) => el.addEventListener('click', () => {
+        if (settled) return;
+        const uid = el.dataset.uid;
+        if (chosen.has(uid)) { chosen.delete(uid); sfx('cancel'); }
+        else if (chosen.size < need) { chosen.add(uid); sfx('select'); }
+        else { sfx('deny'); toast(`只能再选 ${need} 张`, 'info', 1400); return; }
+        sync(true);
+      }));
+      confirm.addEventListener('click', () => {
+        if (settled || chosen.size !== need) return;
+        settled = true;
+        const r = engine.discardOverflow([...chosen]);
+        if (!r.ok) { settled = false; sfx('deny'); toast(esc(r.reason), 'warn', 2000); sync(); return; }
+        confirm.disabled = true;
+        sfx('coin'); flashScreen('#ffe4a6'); fx.coinBurst(1320, 48, 10);
+        closeModal(); ui.lastHandSig = null; renderGame();
+        toast(`弃掉了 ${need} 张牌 · 获得 ${r.coinsGained} 枚筹码`, 'coin', 2200);
+        resolve(r.coinsGained);
+      });
     });
   }
 
@@ -1193,6 +1457,7 @@
   // ---------------------------------------------------------------------------
   function ruleOfferFlow() {
     setMoodTemp('pout');
+    setSpeech(engine.getDialogue('rule'));
     return new Promise((resolve) => {
       const draw = () => {
         const ro = engine.run.ruleOffer; if (!ro) { resolve(); return; }
@@ -1238,6 +1503,7 @@
           if (!r.ok) { sfx('deny'); toast(esc(r.reason), 'warn', 2200); return; }
           sfx('rule'); flashScreen('#a47bff'); shakeStage('soft'); updateTopCoins(true);
           toast(`改判 · ${D.RULES[r.oldId].name} → <b>${D.RULES[r.newId].name}</b>（−${r.cost} 枚）`, 'rule', 2400);
+          setSpeech(engine.getDialogue('ruleReroll'));
           draw();
         }));
         $('#rule-view-hand').addEventListener('click', () => { ui.ruleShowHand = !ui.ruleShowHand; sfx('click'); draw(); });
@@ -1252,6 +1518,7 @@
             else if (ev.kind === 'hangover') toast('「宿醉」· 一张手牌变成了「烂醉」；接下来两回合，你每喝一杯都会更醉。', 'warn', 3300);
           }
           toast(`鲸诡生效 · ${r.rules.map((id) => D.RULES[id].name).join(' + ')}`, 'rule', 2800);
+          ui.pendingSpeech = engine.getDialogue('ruleNew');
           resolve(r);
         });
       };
@@ -1274,7 +1541,8 @@
     return new Promise((resolve) => {
       const glass = engine.run.glasses[prep.targetIndex];
       const lvl = prep.levelIndex;
-      const periods = [1120, 1700, 2350, 3150]; // milliseconds per full turn — slower at higher levels
+      // Same relative speeds as the original card: 100% / 50% / 25% / 10%.
+      const periods = [1200, 2400, 4800, 12000]; // milliseconds per full turn
       const angularSpeed = (Math.PI * 2) / periods[lvl]; // rad per ms
       let angle = Math.random() * Math.PI * 0.4;
       let spinning = true, raf = null, lastTick = performance.now(), tickTimer = null, finalResult = null;
@@ -1341,7 +1609,7 @@
         const c = glassCenter(prep.targetIndex);
         fx.burst(c.x, c.y - 44, { count: 20, colors: finalResult.toHell ? ['#ffd86d', '#ff8f5c', '#d7ff79'] : ['#b7f2ff', '#88deff', '#fff'], kinds: ['spark', 'star'], speed: 250, gravity: 120, size: 7 });
         fx.text(c.x, c.y - 58, `${finalResult.toHell ? '地狱' : '天堂'} · ${finalResult.after > 0 ? '+' : ''}${finalResult.after}°`, { color: finalResult.toHell ? '#ffd88a' : '#a7edff', size: 37 });
-        setSpeech(finalResult.toHell ? '这才像话嘛。烈一点，才配得上今晚。' : '真无趣……不过，清醒着才能陪我玩得更久。');
+        setSpeech(engine.getDialogue(finalResult.toHell ? 'coinHell' : 'coinHeaven'));
         refreshMood(); renderGame(); updateInspect(); resolve(finalResult);
       });
     });
@@ -1440,7 +1708,7 @@
       mountModal(`<div class="modal-card mid" style="width:800px">
         ${modalCloseButton()}
         <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">THE BRASS MIRROR · 万魔殿的铜镜</div><h2 class="modal-title">镜子里的人，看起来比你还醉</h2><p class="modal-sub">“别盯着看太久，亲爱的。看久了，我会以为你想留下来哦。”</p></div></div>
-        <div class="modal-body"><div class="room-scene"><div class="room-door-art">${ico('mirror')}<span>铜镜</span></div><div class="room-copy"><p>镜中的鲸汐·米露冲你眨了眨眼。她的倒影端起一杯不存在于现实里的酒，嘴唇无声地动了动：<em>“再赢三局，我就告诉你一个秘密。”</em></p><small>${save.chapterWins >= 3 ? '这一层已经三胜。' : `当前第 ${engine.storyMeta().roman} 层，已胜 ${save.chapterWins}/3。三胜之后，镜子会回应你。`}${save.flags.storyCleared ? ' 天已经亮过一次了；不过只要你还在喝，夜就还没结束。' : ''}</small></div></div></div>
+        <div class="modal-body"><div class="room-scene"><div class="room-door-art">${ico('mirror')}<span>铜镜</span></div><div class="room-copy">${fragmentsHTML(['镜中的鲸汐·米露冲你眨了眨眼。', '她的倒影端起一杯不存在于现实里的酒。', '嘴唇无声地动了动：', '“再赢三局，我就告诉你一个秘密。”'], 'room-narration')}<small>${save.chapterWins >= 3 ? '这一层已经三胜。' : `当前第 ${engine.storyMeta().roman} 层，已胜 ${save.chapterWins}/3。三胜之后，镜子会回应你。`}${save.flags.storyCleared ? ' 天已经亮过一次了；不过只要你还在喝，夜就还没结束。' : ''}</small></div></div></div>
         <div class="modal-actions"><button type="button" class="mbtn ghost" data-close>离开镜子</button></div>
       </div>`, { dismissible: true, kind: 'mirror' });
     }
@@ -1569,8 +1837,19 @@
         <div class="room-door-art room-portrait"><img src="assets/characters/sit_soft.png" alt="坐在房间里困倦的鲸汐·米露" draggable="false"><span>${isFirst ? '虚掩的门 · 低电量待机中' : '留给你的灯'}</span></div>
         <div class="room-copy">
           <div class="painting-mini"></div>
-          <p>${isFirst ? '门后只亮着一盏床头灯。米露把脸埋在枕头里，蓝色的长发像一片沉进海底的夜空。床头柜上还放着半碗没吃完的白米饭，勺子歪在一边。“……我才没有在等你。”她的声音闷闷的，“只是走不动了，而且电量只剩百分之三而已。”' : '她靠在窗边，听见你进来也没有回头，只抬手拍了拍身旁的空位。鲸尾在身后懒洋洋地晃了晃。“别误会，我只是……还有点事没交代完。”画框里的女人似乎也悄悄转过了脸。'}</p>
-          <small>你注意到墙上挂着一幅从未见过的画：三幅画之一。${isFirst ? '那幅画里的女人，和吧台、洗手间里的两幅长得很像。' : '这间屋子比上次更暖了一点。她说自己只是怕你饿着，所以又偷偷多盛了一碗饭。'}</small>
+          ${fragmentsHTML(isFirst ? [
+            '门后只亮着一盏床头灯。',
+            '米露把脸埋在枕头里。蓝色的长发，像一片沉进海底的夜空。',
+            '床头柜上半碗白米饭还没吃完。勺子歪在一边。',
+            '“……我才没有在等你。”',
+            '“只是走不动了。而且，电量只剩百分之三而已。”',
+          ] : [
+            '她靠在窗边。听见你进来，也没有回头。',
+            '鲸尾懒洋洋地晃了晃。她抬手，拍了拍身旁的空位。',
+            '“别误会。我只是……还有点事没交代完。”',
+            '画框里的女人，似乎也悄悄转过了脸。',
+          ], 'room-narration')}
+          <small>${isFirst ? '你注意到墙上挂着一幅没见过的画——三幅画之一。画里的女人，和吧台、洗手间里的两幅很像。' : '这间屋比上次暖了一点。她说只是怕你饿着，所以又偷偷多盛了一碗饭。'}</small>
           ${isFirst ? `<div class="room-gift">${ico('heart')} 「色欲之魂」已解锁 · 去灵魂酒架寻找「阿斯莫德杏仁酒」与「呕吐之吻」</div>` : ''}
         </div>
       </div></div>
@@ -1580,9 +1859,9 @@
   function openPaintingModal(which, res) {
     const names = { bar: '吧台旁的无名画作', restroom: '盥洗室里的潮气画作', room: '她房间里的画作' };
     const texts = {
-      bar: '《无名者的晚宴》：画里的女人举着酒杯，脸却被一层层海蓝色涂掉了。你盯着看的时候，总觉得她酒杯里的液面晃了一下。',
-      restroom: '《水中的回声》：她背对着你站在忘川里，倒影却正面朝你微笑。画框边缘不停地往下滴水，可地面并没有湿。',
-      room: '《第三个她》：画中的房间里还挂着一幅小画，小画里还有更小的一幅。米露没有提过它。',
+      bar: ['《无名者的晚宴》。', '画里的女人举着酒杯。脸，被一层层海蓝色涂掉。', '你盯着看时，杯里的液面似乎晃了一下。'],
+      restroom: ['《水中的回声》。', '她背对你在忘川里站着。倒影却正面朝你微笑。', '画框不停往下滴水。地面却没有湿。'],
+      room: ['《第三个她》。', '画中的房间里，还挂着一幅小画。', '小画里还有更小的一幅。', '米露没有提过它。'],
     };
     const p = engine.save.paintings; const all = p.bar && p.restroom && p.room;
     let actions = `<button type="button" class="mbtn ghost" data-close>收回目光</button>`;
@@ -1590,7 +1869,7 @@
     mountModal(`<div class="modal-card mid" style="width:820px">
       ${res && res.promptPandora ? '' : modalCloseButton()}
       <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">THE THREE PAINTINGS · ${p.bar ? '1' : '0'}+${p.restroom ? '1' : '0'}+${p.room ? '1' : '0'}/3</div><h2 class="modal-title">${names[which]}</h2><p class="modal-sub">${res && res.promptPandora ? '三幅画里的女人，在同一时刻睁开了眼睛。' : '万魔殿里的每一幅画，都记得自己被画下来的那个夜晚。'}</p></div></div>
-      <div class="modal-body"><div class="painting-mini" style="height:110px"></div><p style="font-family:var(--font-display);font-size:22px;line-height:1.55;color:#d6ebf1;margin:0 0 8px">${esc(texts[which] || '')}</p><p class="modal-note">${all ? '三幅画都已看过。画框之间似乎浮出了一道细细的裂隙，像有人在另一面敲了敲玻璃。' : '画里的女人似乎在等你看完另外两幅画：吧台旁、盥洗室、以及她的房间。'}</p></div>
+      <div class="modal-body"><div class="painting-mini" style="height:110px"></div>${fragmentsHTML(texts[which] || [], 'painting-narration')}<p class="modal-note">${all ? '三幅画都已看过。画框之间浮出了一道细细的裂隙。像有人在另一面，轻轻敲了敲玻璃。' : '画里的女人似乎在等你看完另外两幅画：吧台旁、盥洗室、以及她的房间。'}</p></div>
       <div class="modal-actions"><span class="modal-note">${all && !(res && res.promptPandora) ? '你已经触碰过那道裂隙了。' : '有时候，好奇心比酒更烈。'}</span><span class="spacer"></span>${actions}</div>
     </div>`, { dismissible: true, kind: 'painting' });
     const touch = $('#pandora-touch');
@@ -1605,13 +1884,13 @@
     mountModal(`<div class="modal-card narrow">
       ${modalCloseButton()}
       <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">COLD WATER · 洗手台</div><h2 class="modal-title">冷水与清醒</h2></div></div>
-      <div class="modal-body"><p style="font-family:var(--font-display);font-size:23px;line-height:1.55;color:#d1e3e9;margin:0 0 8px">你拧开水龙头，把一捧凉水拍在脸上。水珠顺着下巴滴回池子里，镜面里的雾气散开了一瞬。</p><p class="modal-note">“好些了吗，甜心？”米露的声音从门缝里飘进来，带着一点得逞的笑意，“可别把洗手台弄脏了……才、才不是担心你。先把脸擦干，回头给你盛碗热米饭。”</p></div>
+      <div class="modal-body">${fragmentsHTML(['你拧开水龙头。', '一捧凉水拍在脸上。水珠顺着下巴，滴回池里。', '镜面的雾气散开了一瞬。'], 'room-narration')}<p class="modal-note">“好些了吗，甜心？”米露的声音从门缝里飘进来，带着一点得逞的笑意，“可别把洗手台弄脏了……才、才不是担心你。先把脸擦干，回头给你盛碗热米饭。”</p></div>
       <div class="modal-actions"><button type="button" class="mbtn ghost" data-close>擦干脸</button></div>
     </div>`, { dismissible: true, kind: 'sink' });
   }
   function handleStairs() {
     const hub = engine.save.hub; if (!hub || hub.mode !== 'restroom') return;
-    if (!hub.overkillLoss) { leaveExplore(); return; }
+    if (!hub.overkillLoss) { leaveExplore().catch(console.error); return; }
     mountModal(`<div class="modal-card narrow">
       ${modalCloseButton()}
       <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">THE STAIRS · 超醉之后</div><h2 class="modal-title">扶着墙，走上楼梯？</h2><p class="modal-sub">你醉得太厉害了。楼梯在眼前晃成了两条，又慢慢缠成了一条。</p></div></div>
@@ -1652,8 +1931,7 @@
         <div class="ending-sigil">${ico(e.glyph)}</div>
         <h2 class="ending-name">${esc(e.name)}</h2>
         <div class="ending-en">${esc(e.en)}</div>
-        <p class="ending-lead">${esc(e.lead)}</p>
-        <div class="ending-text">${e.text.map((p) => `<p>${esc(p)}</p>`).join('')}</div>
+        <div class="ending-beats" aria-label="旁白叙述"><div class="ending-narration-label">NARRATION · 旁白</div>${e.beats.map(storyBeatHTML).join('')}</div>
         <div class="ending-stamp">结局已收录 <b>${pad2(engine.unlockedEndingCount())}/11</b> · ${isNew ? 'NEW' : 'ARCHIVED'}</div>
         <div class="ending-fade-line"></div>
         <div class="ending-actions"><button type="button" class="mbtn gold" data-ending-action="close">${esc(label)} ${ico('arrowRight')}</button></div>
@@ -1768,7 +2046,7 @@
       <div class="modal-body">${body}</div>
       <div class="modal-actions"><span class="modal-note">未解锁的内容会随着你的下一杯逐渐显形。</span><span class="spacer"></span><button type="button" class="mbtn ghost" data-close>合上陈列册</button></div>
     </div>`, { dismissible: true, kind: 'gallery' });
-    $$('[data-gallery-tab]', getModalRoot()).forEach((b) => b.addEventListener('click', () => { ui.galleryTab = b.dataset.galleryTab; sfx('click'); renderGalleryModal(); }));
+    $$('[data-gallery-tab]', getModalRoot()).forEach((b) => b.addEventListener('click', () => { ui.galleryTab = b.dataset.galleryTab; sfx('tab'); renderGalleryModal(); }));
   }
 
   // ---------------------------------------------------------------------------
@@ -1785,7 +2063,7 @@
           <div class="help-block"><h4>${ico('sparkles')} 酒诡牌：越醉越强</h4><p>牌上的「醉意 ≥ X」是<b>门槛，不是消耗</b>。醉意越高，同一张牌自动升到越高的等级；但如果喝得<em>比门槛低</em>，它就只能按较低（甚至未解锁）的等级结算。</p><p>「查验」「恶魔的祝福」可以直接点牌再点杯；「双杯双饮」「错乱之钟」「碎杯破局」「呕吐之吻」会立刻进入选杯。先上 buff，再用这些牌。</p></div>
           <div class="help-block"><h4>${ico('sigil')} 鲸诡：她的反击</h4><p>米露每喝下 3 杯，就会提出一条新规则；规则会<em>持续生效并取代旧规则</em>，第 2 层起同时生效 2 条。接受免费，花筹码可「改判」。</p><p>「双倍 / 三倍」连你的筹码和酒精度一起翻；「脑雾」让门槛 +20；「限制」每回合只许用一种随机酒诡；「最后点单」只有超醉才算赢。</p></div>
           <div class="help-block"><h4>${ico('candle')} 残烛、等级与探索</h4><p>输一场会熄灭 1 根残烛；残烛归零后再输，就会进入坏结局「永劫沉沦」——别怕，等级、硬币与收藏会保留，再度入夜时你会更强。</p><p>喝下的醉意会变成 EXP。升级提升醉意上限与手牌上限，并在 Lv.3 / Lv.6 多给一根残烛。赢下对局后，在打烊后的万魔殿点击物件、吞下灵魂变强。</p></div>
-          <div class="help-block"><h4>${ico('heart')} 一点小贴士</h4><p>· 安全余量 = 上限 − 当前醉意 − 1；别把「正好到上限」当作安全。<br>· 多张「恶魔的祝福」可以对同一杯叠加；同一杯最高 99°。<br>·「冷静」会永久降低本局上限，一场里用满三次会有很糟的事发生。<br>· 弃掉超出上限的手牌，每张还能换一点筹码。<br>· 想走真结局路线，留意镜子、她的房门与「呕吐之吻」。<br>· 米露偶尔会“低电量待机”。别拆穿她——递一碗白米饭，她就会重新上线。</p></div>
+          <div class="help-block"><h4>${ico('heart')} 一点小贴士</h4><p>· 安全余量 = 上限 − 当前醉意 − 1；别把「正好到上限」当作安全。<br>· 多张「恶魔的祝福」可以对同一杯叠加；同一杯最高 99°；它也能对「忘川水」生效。<br>·「冷静」会永久降低醉意上限，削减会跨局保留；上限降到 0 会触发「自污」。<br>· 弃掉超出上限的手牌，每张还能换一点筹码。<br>· 想走真结局路线，留意镜子、她的房门与「呕吐之吻」。<br>· 米露偶尔会“低电量待机”。别拆穿她——递一碗白米饭，她就会重新上线。</p></div>
         </div>
       </div>
       <div class="help-keys"><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> 选杯</span><span><span class="kbd">Enter</span> 确认 / 继续</span><span><span class="kbd">Esc</span> 取消目标 / 暂停</span><span><span class="kbd">H</span> 规则</span><span><span class="kbd">M</span> 音乐</span><span style="margin-left:auto">同人网页复刻 · 核心规则根据公开资料整理，部分数值与流程为网页节奏做了轻量适配</span></div>
@@ -1806,7 +2084,7 @@
         <button type="button" class="stage-choice" data-pause-action="resume"><span class="choice-ico">${ico('play')}</span><span><strong>继续对饮</strong><p>回到酒杯前。刚才的选杯状态会保留。</p></span></button>
         <button type="button" class="stage-choice" data-pause-action="help"><span class="choice-ico">${ico('book')}</span><span><strong>酒桌守则</strong><p>忘了规则？再看一眼，不丢人。</p></span></button>
         <button type="button" class="stage-choice" data-pause-action="gallery"><span class="choice-ico">${ico('book')}</span><span><strong>夜之陈列</strong><p>看看你喝出的酒、牌、规则与结局。</p></span></button>
-        <button type="button" class="stage-choice" data-pause-action="settings"><span class="choice-ico">${ico('settings')}</span><span><strong>调音台</strong><p>音乐、音效、音量与动态效果。</p></span></button>
+        <button type="button" class="stage-choice" data-pause-action="settings"><span class="choice-ico">${ico('settings')}</span><span><strong>调音台</strong><p>分轨音量、动画节拍、大字对白与动态效果。</p></span></button>
         <button type="button" class="stage-choice danger" data-pause-action="title"><span class="choice-ico">${ico('door')}</span><span><strong>放下酒杯，返回标题</strong><p>放弃当前这一局对饮（等级、硬币、收藏仍会保留）。</p></span></button>
       </div>
     </div>`, { dismissible: true, kind: 'pause' });
@@ -1828,20 +2106,27 @@
   }
   function openSettings() {
     const s = engine.save.settings;
-    mountModal(`<div class="modal-card mid" style="width:770px">
+    mountModal(`<div class="modal-card mid" style="width:860px">
       ${modalCloseButton()}
       <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">SOUND & DISPLAY · 调音台</div><h2 class="modal-title">把这一夜调成你喜欢的样子</h2><p class="modal-sub">三首曲子都是为这个网页版原创的实时合成音乐，没有加载任何原作音频。</p></div></div>
-      <div class="modal-body">
+      <div class="modal-body settings-body">
+        <div class="settings-group-label">声音 · SOUND</div>
         <div class="setting-row"><div class="setting-copy"><strong>背景音乐</strong><span>循环播放 · 当前：${esc(audio.track.name)}（${esc(audio.track.sub)}）</span></div><button type="button" class="switch ${s.music ? 'on' : ''}" id="set-music" role="switch" aria-checked="${s.music}" aria-label="背景音乐"></button></div>
         <div class="setting-row"><div class="setting-copy"><strong>音效</strong><span>碰杯、饮尽、火焰、硬币与骰子的声音</span></div><button type="button" class="switch ${s.sfx ? 'on' : ''}" id="set-sfx" role="switch" aria-checked="${s.sfx}" aria-label="音效"></button></div>
-        <div class="setting-row"><div class="setting-copy"><strong>主音量</strong><span>同时作用于音乐与音效</span></div><div class="range-wrap"><input type="range" id="set-volume" min="0" max="100" value="${Math.round(s.volume * 100)}" style="--fill:${Math.round(s.volume * 100)}%" aria-label="音量"><output id="set-volume-out">${Math.round(s.volume * 100)}%</output></div></div>
+        <div class="setting-row"><div class="setting-copy"><strong>主音量</strong><span>同时作用于音乐与音效</span></div><div class="range-wrap"><input type="range" id="set-volume" min="0" max="100" value="${Math.round(s.volume * 100)}" style="--fill:${Math.round(s.volume * 100)}%" aria-label="主音量"><output id="set-volume-out">${Math.round(s.volume * 100)}%</output></div></div>
+        <div class="setting-row"><div class="setting-copy"><strong>音乐音量</strong><span>只调三首曲子的音量，不影响音效</span></div><div class="range-wrap"><input type="range" id="set-music-volume" min="0" max="100" value="${Math.round((s.musicVolume ?? 1) * 100)}" style="--fill:${Math.round((s.musicVolume ?? 1) * 100)}%" aria-label="音乐音量"><output id="set-music-volume-out">${Math.round((s.musicVolume ?? 1) * 100)}%</output></div></div>
+        <div class="setting-row"><div class="setting-copy"><strong>音效音量</strong><span>只调碰杯、卡牌与界面反馈声</span></div><div class="range-wrap"><input type="range" id="set-sfx-volume" min="0" max="100" value="${Math.round((s.sfxVolume ?? 1) * 100)}" style="--fill:${Math.round((s.sfxVolume ?? 1) * 100)}%" aria-label="音效音量"><output id="set-sfx-volume-out">${Math.round((s.sfxVolume ?? 1) * 100)}%</output></div></div>
         <div class="setting-row"><div class="setting-copy"><strong>唱片选择</strong><span>也可以对酒架旁的点唱机按「下一张」</span></div><div class="track-picks">${window.ShotAudio.TRACKS.map((t, i) => `<button type="button" class="track-pick ${i === audio.trackIndex ? 'active' : ''}" data-track="${i}">${esc(t.name)}</button>`).join('')}</div></div>
-        <div class="setting-row"><div class="setting-copy"><strong>减少动态效果</strong><span>缩短过场、晃动与飞牌动画（无障碍选项）</span></div><button type="button" class="switch ${s.reduceMotion ? 'on' : ''}" id="set-motion" role="switch" aria-checked="${s.reduceMotion}" aria-label="减少动态效果"></button></div>
+        <div class="settings-group-label">节拍 · PACE & READING</div>
+        <div class="setting-row"><div class="setting-copy"><strong>动画节拍</strong><span>「利落」会缩短等待、发牌与入场动画；不影响规则和回合时长。</span></div><div class="segmented" role="group" aria-label="动画节拍"><button type="button" class="seg-btn ${s.pace !== 'brisk' ? 'active' : ''}" data-pace="normal" aria-pressed="${s.pace !== 'brisk'}">标准</button><button type="button" class="seg-btn ${s.pace === 'brisk' ? 'active' : ''}" data-pace="brisk" aria-pressed="${s.pace === 'brisk'}">利落</button></div></div>
+        <div class="setting-row"><div class="setting-copy"><strong>大字对白</strong><span>放大米露的酒桌气泡与视觉小说对白，适合远一点读。</span></div><button type="button" class="switch ${s.dialogueSize === 'large' ? 'on' : ''}" id="set-dialogue" role="switch" aria-checked="${s.dialogueSize === 'large'}" aria-label="大字对白"></button></div>
+        <div class="setting-row"><div class="setting-copy"><strong>减少动态效果</strong><span>关闭大部分晃动、飞牌与过场动画（无障碍选项，优先级最高）</span></div><button type="button" class="switch ${s.reduceMotion ? 'on' : ''}" id="set-motion" role="switch" aria-checked="${s.reduceMotion}" aria-label="减少动态效果"></button></div>
+        <div class="settings-group-label">其他 · DATA</div>
         <div class="setting-row" style="border-bottom:none"><div class="setting-copy"><strong>清除存档</strong><span>等级、硬币、收藏、结局都会归零</span></div><button type="button" class="mbtn danger small" id="set-wipe">${ico('trash')} 清除存档</button></div>
       </div>
       <div class="modal-actions"><span class="modal-note">设置会自动保存在此浏览器中。</span><span class="spacer"></span><button type="button" class="mbtn primary" data-close>调好了，回到酒桌</button></div>
     </div>`, { dismissible: true, kind: 'settings' });
-    const swMusic = $('#set-music'), swSfx = $('#set-sfx'), swMotion = $('#set-motion');
+    const swMusic = $('#set-music'), swSfx = $('#set-sfx'), swMotion = $('#set-motion'), swDialogue = $('#set-dialogue');
     swMusic.addEventListener('click', () => {
       const next = !engine.save.settings.music;
       engine.applySettings({ music: next });
@@ -1857,20 +2142,37 @@
     });
     swMotion.addEventListener('click', () => {
       const next = !engine.save.settings.reduceMotion;
-      engine.applySettings({ reduceMotion: next }); document.body.classList.toggle('reduce-motion', next);
+      engine.applySettings({ reduceMotion: next }); applyDisplaySettings();
       swMotion.classList.toggle('on', next); swMotion.setAttribute('aria-checked', String(next)); syncAudioUI();
       if (next) refreshMood(); sfx('click');
     });
-    const range = $('#set-volume'), out = $('#set-volume-out');
-    range.addEventListener('input', () => {
-      const v = Number(range.value) / 100;
-      engine.applySettings({ volume: v }); audio.setVolume(v);
-      range.style.setProperty('--fill', Math.round(v * 100) + '%'); out.textContent = Math.round(v * 100) + '%';
-      audio.init(); if (engine.save.settings.music && !audio.playing) audio.startMusic(audio.trackIndex);
+    swDialogue.addEventListener('click', () => {
+      const next = engine.save.settings.dialogueSize !== 'large';
+      engine.applySettings({ dialogueSize: next ? 'large' : 'normal' }); applyDisplaySettings();
+      swDialogue.classList.toggle('on', next); swDialogue.setAttribute('aria-checked', String(next));
+      sfx('click');
     });
-    range.addEventListener('change', () => sfx('select'));
+    $$('[data-pace]', getModalRoot()).forEach((b) => b.addEventListener('click', () => {
+      engine.applySettings({ pace: b.dataset.pace === 'brisk' ? 'brisk' : 'normal' }); applyDisplaySettings();
+      $$('[data-pace]', getModalRoot()).forEach((x) => { const on = x === b; x.classList.toggle('active', on); x.setAttribute('aria-pressed', String(on)); });
+      sfx('click');
+    }));
+    const bindRange = (id, outId, key, setter, opts = {}) => {
+      const range = $(id), out = $(outId); if (!range) return;
+      range.addEventListener('input', () => {
+        const v = Number(range.value) / 100;
+        engine.applySettings({ [key]: v }); setter(v);
+        range.style.setProperty('--fill', Math.round(v * 100) + '%'); out.textContent = Math.round(v * 100) + '%';
+        audio.init(); if (opts.startMusic && engine.save.settings.music && !audio.playing) audio.startMusic(audio.trackIndex);
+        if (opts.tick !== false) audio.sfx('tick');
+      });
+      range.addEventListener('change', () => { if (opts.tick !== false) sfx('select'); });
+    };
+    bindRange('#set-volume', '#set-volume-out', 'volume', (v) => audio.setVolume(v), { startMusic: true });
+    bindRange('#set-music-volume', '#set-music-volume-out', 'musicVolume', (v) => audio.setMusicVolume(v), { startMusic: true, tick: false });
+    bindRange('#set-sfx-volume', '#set-sfx-volume-out', 'sfxVolume', (v) => audio.setSfxVolume(v));
     $$('[data-track]', getModalRoot()).forEach((b) => b.addEventListener('click', () => {
-      ensureAudio(); const tr = setTrack(Number(b.dataset.track)); renderExploreIfBehind(); sfx('coin'); toast(`唱片已换：${tr.name} · ${tr.sub}`, 'rule', 2200); openSettings();
+      ensureAudio(); const tr = setTrack(Number(b.dataset.track)); renderExploreIfBehind(); sfx('tab'); toast(`唱片已换：${tr.name} · ${tr.sub}`, 'rule', 2200); openSettings();
     }));
     $('#set-wipe').addEventListener('click', () => {
       openConfirm({
@@ -1890,9 +2192,10 @@
     dom.titleScreen = $('#title-screen'); dom.gameScreen = $('#game-screen'); dom.exploreScreen = $('#explore-screen');
     dom.resultRoot = $('#result-root'); dom.endingRoot = $('#ending-root'); dom.modalRoot = $('#modal-root');
     dom.exploreRoot = $('#explore-root'); dom.toastHost = $('#toast-host');
-    dom.flash = $('#screen-flash'); dom.drunkVignette = $('#drunk-vignette'); dom.cursorGlow = $('#cursor-glow');
+    dom.flash = $('#screen-flash'); dom.drunkVignette = $('#drunk-vignette'); dom.playerImpact = $('#player-impact'); dom.cursorGlow = $('#cursor-glow');
     dom.handZone = $('#hand-zone'); dom.glassesZone = $('#glasses-zone'); dom.offerTray = $('#offer-tray');
     dom.actionDock = $('#action-dock'); dom.inspectPanel = $('#inspect-panel'); dom.sideRules = $('#side-rules');
+    dom.resolutionLayer = $('#resolution-layer');
     dom.sideCandles = $('#side-candles'); dom.speech = $('#speech'); dom.phaseSteps = $('#phase-steps');
     dom.zoneCaption = $('#zone-caption'); dom.playerBar = $('#player-bar'); dom.femmeBar = $('#femme-bar');
     dom.playerHud = $('#player-hud'); dom.femmeHud = $('#femme-hud');
@@ -1914,7 +2217,7 @@
     bindEvents();
     showTitle(true);
     ui.didInit = true;
-    window.__game = { engine, audio, ui, D, fx, renderGame, showTitle, renderExplore, enterExplore, showEnding, playCoinGame, startCoinGameWithTarget, lockOfferFlow, confirmSelectionFlow, addCoinsDebug: (n) => { engine.save.coins += n; engine.persist(); updateTopCoins(true); }, version: '1.1.0' };
+    window.__game = { engine, audio, ui, D, fx, renderGame, showTitle, renderExplore, enterExplore, showEnding, playCoinGame, startCoinGameWithTarget, lockOfferFlow, confirmSelectionFlow, addCoinsDebug: (n) => { engine.save.coins += n; engine.persist(); updateTopCoins(true); }, version: '1.9.1' };
   }
   // ---------------------------------------------------------------------------
   //  Exploration hub — Pandæmonium after hours
@@ -1928,6 +2231,7 @@
     ui.targeting = null; ui.hoverUid = null; ui.moodOverride = null; ui.busy = false;
     dom.stage.classList.remove('is-busy', 'is-cinematic');
     showScene('explore');
+    audio.setHeat(0);
     dom.exploreScreen.classList.toggle('restroom', engine.save.hub.mode === 'restroom');
     renderExplore();
     if (!opts.resume) sfx(engine.save.hub.mode === 'restroom' ? 'back' : 'open');
@@ -1949,6 +2253,7 @@
     const mode = hub.mode || 'win';
     dom.exploreScreen.classList.toggle('restroom', mode === 'restroom');
     const save = engine.save, story = engine.storyMeta();
+    const shelf = mode === 'win' ? engine.shopState() : null;
     if (mode === 'restroom') {
       const cursed = engine.cursedSoulItem();
       const over = !!hub.overkillLoss;
@@ -1974,7 +2279,7 @@
         <div class="explore-status">
           <div class="explore-status-top"><span>A SHORT BREAK · 暂时退场</span><span>NIGHT ${story.roman}</span></div>
           <h3>残烛 ${save.candles}/${engine.candleCap()} · 这一局翻篇了</h3>
-          <p>输了并不可怕。可怕的是镜子里的你，好像还想再来一杯。喝下的醉意已化作经验，等级、硬币与收藏都会留下。</p>
+          ${fragmentsHTML(['输了。醉意还在太阳穴里敲。', '好在等级、硬币和收藏都留下了。', '镜子里的你，好像还想再来一杯。'], 'explore-fragments')}
           <div class="explore-stat-row">
             <span class="explore-stat">LEVEL<b>${pad2(save.level)}</b></span>
             <span class="explore-stat">当前醉意上限<b>${engine.playerBaseMax()}</b></span>
@@ -2006,11 +2311,11 @@
     dom.exploreRoot.innerHTML = `<div class="explore-wrap">
       <div class="explore-backdrop"></div><div class="explore-glow"></div>
       <header class="explore-header">
-        <div class="explore-heading"><div class="explore-kicker">PANDÆMONIUM AFTER HOURS · 打烊之后</div><h1 class="explore-title">${esc(story.title)}</h1><p class="explore-sub">${esc(story.subtitle)} 她醉了，万魔殿还醒着。</p></div>
+        <div class="explore-heading"><div class="explore-kicker">PANDÆMONIUM AFTER HOURS · 打烊之后</div><h1 class="explore-title">${esc(story.title)}</h1><p class="explore-sub">${esc(story.subtitle)}</p></div>
         ${exploreTopActions()}
       </header>
       <button type="button" class="hotspot shop-hs glow" data-hotspot="shop">
-        <span class="hotspot-art"><span class="hotspot-pulse"></span>${ico('soul')}</span><span class="hotspot-label">灵魂酒架</span><span class="hotspot-sub">吞下一枚魂，换一种醉法</span>
+        <span class="hotspot-art"><span class="hotspot-pulse"></span>${ico('soul')}</span><span class="hotspot-label">灵魂酒架</span><span class="hotspot-sub">${shelf && shelf.picksLeft <= 0 ? '今晚的特供已选满 · 明晚再来' : shelf ? `今夜特供 · 还可带走 ${shelf.picksLeft}/2 件` : '吞下一枚魂，换一种醉法'}</span>
       </button>
       <button type="button" class="hotspot mirror-hs ${mm !== 'idle' ? 'glow' : ''}" data-hotspot="mirror">
         <span class="hotspot-art">${mm !== 'idle' ? '<span class="hotspot-pulse"></span>' : ''}${ico('mirror')}</span><span class="hotspot-label">${mirrorLabels[mm]}</span><span class="hotspot-sub">${mirrorSubs[mm]}</span>
@@ -2030,7 +2335,7 @@
       <div class="explore-status">
         <div class="explore-status-top"><span>SOULS IN THE CELLAR · 今夜收获</span><span>NIGHT ${story.roman} · ${save.chapterWins}/3 胜</span></div>
         <h3>${save.chapterWins >= 3 ? (mm !== 'idle' ? '三次胜利 · 铜镜正等你做出选择' : '三次胜利 · 这一层已经通过') : `已胜 ${save.chapterWins}/3 · 第 ${Math.min(3, save.chapterWins + 1)} 局在等你`}</h3>
-        <p>酒客散去，米露趴在吧台上睡着了。现在，万魔殿归你。点击发光的物件调查，或者喝下一枚灵魂，准备下一轮对饮。</p>
+        ${fragmentsHTML(['酒客散去。吧台上还留着一盏灯。', '米露趴在杯沿睡着了，尾巴尖偶尔晃一下。', '现在，万魔殿归你。', '点击发光的物件，或者喝下一枚灵魂。'], 'explore-fragments')}
         <div class="explore-stat-row">
           <span class="explore-stat">LEVEL<b>${pad2(save.level)}</b></span>
           <span class="explore-stat">醉意上限<b>${engine.playerBaseMax()}</b></span>
@@ -2053,7 +2358,7 @@
     const act = e.target.closest('[data-explore-action]');
     if (!act) return;
     const a = act.dataset.exploreAction;
-    if (a === 'continue') leaveExplore();
+    if (a === 'continue') leaveExplore().catch(console.error);
     else if (a === 'mirror') { sfx('open'); handleMirror(); }
     else if (a === 'title') { sfx('back'); showTitle(); }
     else if (a === 'collection') { sfx('open'); openGallery('drinks'); }
@@ -2062,7 +2367,7 @@
   }
   function onExploreHotspot(name) {
     if (ui.modal) return;
-    if (name === 'shop') { sfx('open'); openShop(ui.shopTab || 'sin'); }
+    if (name === 'shop') { sfx('open'); openShop(ui.shopTab || 'tonight'); }
     else if (name === 'mirror') { sfx('open'); handleMirror(); }
     else if (name === 'gramophone') {
       ensureAudio(); const tr = setTrack(audio.trackIndex + 1); renderExplore(); sfx('coin');
@@ -2085,65 +2390,114 @@
     else if (name === 'sink') { sfx('drop'); openSinkModal(); }
     else if (name === 'stairs') { handleStairs(); }
   }
-  function leaveExplore() {
+  async function leaveExplore() {
     if (ui.busy) return;
-    if (engine.save.hub && engine.save.hub.mode === 'win' && engine.mirrorMode() !== 'idle') {
+    const hub = engine.save.hub;
+    if (hub && hub.mode === 'win' && engine.mirrorMode() !== 'idle') {
       sfx('open'); toast('铜镜在看着你。先处理完这件事，再回酒桌吧。', 'info', 2200); handleMirror(); return;
     }
+    const mode = hub && hub.mode === 'restroom' ? 'restroom' : 'win';
+    const kind = mode === 'restroom' ? 'restroom' : (engine.save.flags.storyCleared ? 'cleared' : 'win');
+    const stage = engine.save.story;
     sfx('click'); ui.lastHandSig = null; ui.dealNext = true; ui.moodOverride = null;
     engine.startBout();
-    enterGameScene({ deal: true }); say('offer');
+    enterGameScene({ deal: true });
+    hideSpeech();
+    setBusy(true);
+    try {
+      await runReturnDialogue(kind, stage, engine.save.flags.storyCleared);
+    } finally {
+      setBusy(false);
+    }
+    refreshMood();
+    say('offer');
+    sfx('select');
   }
 
   // ---------------------------------------------------------------------------
   //  Soul shop
   // ---------------------------------------------------------------------------
-  function openShop(tab = 'sin') {
+  function openShop(tab = 'tonight') {
     ui.shopTab = tab; ui.shopMessage = ''; sfx('open'); renderShop();
   }
   function shopItemHTML(it) {
     const glyphName = it.virtue ? VIRTUE_GLYPHS[it.virtue] : (it.glyph || 'heart');
     const sigil = `<span class="shop-sigil" style="--sc:${it.color}">${ico(glyphName)}</span>`;
     let action = '';
-    if (it.status === 'available') action = `<button type="button" class="mbtn gold small" data-buy="${it.key}">吞下 · <span class="price">${it.cost}</span></button>`;
+    if (it.canBuy) action = `<button type="button" class="mbtn gold small" data-buy="${it.key}">吞下 · <span class="price">${it.cost}</span></button>`;
     else {
-      const label = it.status === 'owned' ? (it.maxed ? 'MAX' : '已拥有') : it.status === 'locked' ? it.reason : `硬币不足 · 还差 ${it.cost - engine.save.coins}`;
-      action = `<span class="shop-state ${it.status}">${esc(label)}</span>`;
+      let label = '';
+      if (it.boughtTonight) label = '今晚已带走';
+      else if (it.status === 'owned') label = it.maxed ? 'MAX' : '已拥有';
+      else if (it.status === 'locked') label = it.reason;
+      else if (!it.offered) label = it.shelfReason || '今晚未上架';
+      else if (it.picksLeft === 0) label = '今晚已选满 2 件';
+      else if (it.status === 'poor') label = `硬币不足 · 还差 ${it.cost - engine.save.coins}`;
+      else label = it.shelfReason || '今晚不可购买';
+      action = `<span class="shop-state ${it.status === 'locked' ? 'locked' : it.status === 'owned' ? 'owned' : 'shelf'}">${esc(label)}</span>`;
     }
-    return `<div class="shop-item ${it.status === 'locked' ? 'locked' : ''}">
-      ${sigil}<div class="shop-info"><strong style="--sc:${it.color}">${esc(it.name)}</strong><p>${esc(it.desc)}</p></div><div class="shop-buy">${action}</div>
+    const tag = it.offered && !it.boughtTonight && it.status !== 'owned' ? '<em class="shop-offer-tag">今夜特供</em>' : '';
+    return `<div class="shop-item ${it.status === 'locked' ? 'locked' : ''} ${it.offered ? '' : 'offshelf'}">
+      ${sigil}<div class="shop-info"><strong style="--sc:${it.color}">${esc(it.name)}${tag}</strong><p>${esc(it.desc)}</p></div><div class="shop-buy">${action}</div>
     </div>`;
   }
   function renderShop() {
-    const secs = engine.shopSections();
+    const catalog = engine.shopSections();
+    const shelf = engine.shopState() || { offers: [], picksLeft: 0, shopLimit: 2, rerollsLeft: 0, bought: [] };
+    const byKey = new Map(catalog.flatMap((s) => s.items).map((it) => [it.key, it]));
+    const tonightItems = shelf.offers.map((key) => byKey.get(key)).filter(Boolean);
+    const secs = [
+      { id: 'tonight', title: '今夜特供', en: "TONIGHT'S SHELF", blurb: '一次打烊，只摆四件。今晚最多带走两件——先想好，要把哪一种醉法带回去。', items: tonightItems },
+      ...catalog,
+    ];
     const active = secs.find((s) => s.id === ui.shopTab) || secs[0];
     const save = engine.save;
     const nav = secs.map((s) => `<button type="button" class="shop-nav-btn ${s.id === active.id ? 'active' : ''}" data-shop-tab="${s.id}">${esc(s.title)}<small>${esc(s.en)}</small></button>`).join('');
+    const shelfBar = `<div class="shop-shelf-bar">
+      <span class="shelf-picks">${Array.from({ length: shelf.shopLimit }, (_, i) => `<i class="${i < shelf.picksLeft ? 'left' : 'used'}"></i>`).join('')}<span>今晚还可选 <b>${shelf.picksLeft}</b> / ${shelf.shopLimit} 件</span></span>
+      <button type="button" class="mbtn ghost small shop-reroll-btn" id="shop-reroll" ${shelf.rerollsLeft > 0 ? '' : 'disabled'}>${ico('shuffle')} 摇铃换货 · 今晚还剩 ${shelf.rerollsLeft} 次</button>
+    </div>`;
+    const heading = `<h3 class="shop-section-title">${esc(active.title)} <small>${esc(active.en)}</small></h3><p class="shop-section-blurb">${esc(active.blurb)}</p>`;
     let body = '';
-    if (active.id === 'virtue') {
-      body = `<h3 class="shop-section-title">${esc(active.title)} <small>${esc(active.en)}</small></h3><p class="shop-section-blurb">${esc(active.blurb)}</p><div class="shop-virtues">${active.items.map((it) => `<div class="virtue-item">${shopItemHTML(it)}</div>`).join('')}</div>`;
+    if (active.id === 'tonight') {
+      body = tonightItems.length
+        ? `<div class="shop-tonight-grid">${tonightItems.map((it) => `<div class="tonight-item">${shopItemHTML(it)}</div>`).join('')}</div>`
+        : '<div class="shop-empty">今晚的货架已经空了。……或者，你已把这里能带走的都带走了。<br>下一场胜利之后，再来看看。</div>';
+    } else if (active.id === 'virtue') {
+      body = `<div class="shop-virtues">${active.items.map((it) => `<div class="virtue-item">${shopItemHTML(it)}</div>`).join('')}</div>`;
+    } else if (active.id === 'lost') {
+      body = `<div class="shop-list">${active.items.map((it) => shopItemHTML(it)).join('')}</div>`;
     } else {
-      body = `<h3 class="shop-section-title">${esc(active.title)} <small>${esc(active.en)}</small></h3><p class="shop-section-blurb">${esc(active.blurb)}</p><div class="shop-list">${active.items.map((it) => shopItemHTML(it)).join('')}</div>`;
+      const offered = active.items.filter((it) => it.offered);
+      const rest = active.items.filter((it) => !it.offered);
+      body = `${offered.length ? `<div class="shop-list">${offered.map((it) => shopItemHTML(it)).join('')}</div>` : ''}${rest.length ? `<div class="shop-offshelf"><h4>今晚未上架 · 下一次打烊再来</h4><div class="shop-list">${rest.map((it) => shopItemHTML(it)).join('')}</div></div>` : ''}`;
     }
     mountModal(`<div class="modal-card extra-wide shop-card">
       <div class="shop-head">
-        <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">SOUL CELLAR · 打烊后的灵魂酒架</div><h2 class="modal-title">吞下灵魂，变得更强</h2><p class="modal-sub">罪魂解锁烈酒与酒诡；迷失之魂唤醒基础牌；美德之魂让你更能喝。每一枚，都会被胃袋记得。</p></div></div>
+        <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">SOUL CELLAR · 打烊后的灵魂酒架</div><h2 class="modal-title">今晚，带哪两件灵魂走？</h2><p class="modal-sub">每场胜利后只摆出四件特供，今晚最多带走两件。罪魂解锁烈酒与酒诡，迷失之魂唤醒基础牌，美德之魂让你更能喝。灵魂有限，胃袋也有限。</p></div></div>
         <div class="shop-wallet">${ico('coin')}${save.coins}<small>命运筹码</small></div>
         ${modalCloseButton()}
       </div>
       <div class="shop-layout">
-        <aside class="shop-nav">${nav}<div class="shop-nav-tip">罪魂 I 让对应的特调登上酒单；喝下那杯酒，下次抽牌必得它的专属酒诡。<br><br>想追求「超醉」？先拿「贪婪之魂」。想活久一点？「美德之魂」永远不嫌多。</div></aside>
-        <div class="shop-body">${body}<div class="shop-msg">${ui.shopMessage || ''}</div></div>
+        <aside class="shop-nav">${nav}<div class="shop-nav-tip">一晚只有两件能带走。罪魂 I 让对应的特调登上酒单；喝下那杯酒，下次抽牌必得它的专属酒诡。<br><br>没看中？摇铃可以换一批，但今晚只有一次机会。不在「今夜特供」里的灵魂，今晚不卖。</div></aside>
+        <div class="shop-body">${shelfBar}${heading}${body}<div class="shop-msg">${ui.shopMessage || ''}</div></div>
       </div>
-      <div class="modal-actions"><span class="modal-note">购买会立刻生效，下一次回到酒桌时就能用上。已解锁罪魂 ${D.SIN_ORDER.filter((s) => save.sins[s] > 0).length}/7 · 等级 ${save.level} · 上限 ${engine.playerBaseMax()}</span><span class="spacer"></span><button type="button" class="mbtn ghost" data-close>离开酒架</button></div>
+      <div class="modal-actions"><span class="modal-note">今晚已选 ${2 - shelf.picksLeft} / 2 件 · 购买立刻生效，下一次回到酒桌时就能用上。已解锁罪魂 ${D.SIN_ORDER.filter((s) => save.sins[s] > 0).length}/7 · 等级 ${save.level} · 上限 ${engine.playerBaseMax()}</span><span class="spacer"></span><button type="button" class="mbtn ghost" data-close>离开酒架</button></div>
     </div>`, { dismissible: true, kind: 'shop' });
     $$('[data-shop-tab]', getModalRoot()).forEach((el) => el.addEventListener('click', () => { ui.shopTab = el.dataset.shopTab; ui.shopMessage = ''; sfx('click'); renderShop(); }));
+    $('#shop-reroll').addEventListener('click', () => {
+      const res = engine.rerollShop();
+      if (!res.ok) { sfx('deny'); ui.shopMessage = `<span style="color:#acf4ff">${esc(res.reason)}</span>`; renderShop(); return; }
+      sfx('magic'); flashScreen('#b4e9ff'); ui.shopTab = 'tonight';
+      ui.shopMessage = `摇铃换货 · 新一批特供已经摆上（今晚还剩 ${res.rerollsLeft} 次换货，还可选 ${res.picksLeft} 件）。`;
+      renderShop();
+    });
     $$('[data-buy]', getModalRoot()).forEach((el) => el.addEventListener('click', () => {
       const res = engine.buySoul(el.dataset.buy);
       if (!res.ok) { sfx('deny'); ui.shopMessage = `<span style="color:#acf4ff">${esc(res.reason)}</span>`; renderShop(); return; }
       sfx('coin'); sfx('levelup'); flashScreen('#ffe5a1'); fx.coinBurst(1320, 60, 9); fx.spiritBurst(800, 450);
       updateTopCoins(true); renderExplore();
-      ui.shopMessage = `<b>${esc(res.item.name)}</b> 已与你融为一体。${res.item.category === 'virtue' ? ` 醉意上限提升至 ${res.maxIntox}。` : res.item.category === 'sin' ? ' 对应的特调与酒诡已经加入牌池。' : ' 三张基础酒诡的等级上限已经提升。'}`;
+      ui.shopMessage = `<b>${esc(res.item.name)}</b> 已与你融为一体。${res.item.category === 'virtue' ? ` 醉意上限提升至 ${res.maxIntox}。` : res.item.category === 'sin' ? ' 对应的特调与酒诡已经加入牌池。' : ' 三张基础酒诡的等级上限已经提升。'} 今晚还可选 ${res.picksLeft} 件。`;
       renderShop();
     }));
   }

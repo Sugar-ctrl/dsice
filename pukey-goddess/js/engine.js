@@ -19,7 +19,7 @@
   const pad2 = (n) => String(n).padStart(2, '0');
 
   function defaultSettings() {
-    return { music: true, sfx: true, volume: 0.72, track: 0, reduceMotion: false };
+    return { music: true, sfx: true, volume: 0.72, musicVolume: 1, sfxVolume: 1, track: 0, reduceMotion: false, pace: 'normal', dialogueSize: 'normal' };
   }
 
   function defaultSave() {
@@ -28,7 +28,7 @@
       level: 1, xp: 0, coins: 80,
       story: 1, chapterWins: 0,
       wins: 0, losses: 0, overkills: 0, draws: 0, runs: 0,
-      candles: 1,
+      candles: 1, coolOffPenalty: 0,
       sins: { pride: 0, sloth: 0, lust: 0, wrath: 0, greed: 0, envy: 0, gluttony: 0 },
       lost: 0, virtues: [], keys: { silver: false, gold: false },
       hasFragment: false, fragmentCount: 0, cursed: 0, nightsWithFemme: 0,
@@ -59,6 +59,7 @@
     out.level = Math.max(1, Math.min(20, Number(out.level) || 1));
     out.story = Math.max(1, Math.min(4, Number(out.story) || 1));
     out.chapterWins = Math.max(0, Math.min(3, Number(out.chapterWins) || 0));
+    out.coolOffPenalty = Math.max(0, Number(out.coolOffPenalty) || 0);
     out.seq = Math.max(1, Number(out.seq) || 1);
     return out;
   }
@@ -131,7 +132,8 @@
     candleCapForLevel(level) { return level >= 6 ? 3 : level >= 3 ? 2 : 1; }
     candleCap() { return this.candleCapForLevel(this.save.level); }
     playerBaseMax() {
-      return 15 + (this.save.level - 1) + this.save.virtues.length * 5 + CURSED_BONUS[this.save.cursed || 0];
+      const base = 15 + (this.save.level - 1) + this.save.virtues.length * 5 + CURSED_BONUS[this.save.cursed || 0];
+      return Math.max(0, base - (this.save.coolOffPenalty || 0));
     }
     handLimit() {
       const base = D.LEVEL_MAX_HAND[Math.max(0, Math.min(19, this.save.level - 1))];
@@ -594,10 +596,10 @@
         return { ok: true, needs: 'selection', card, info, mode: 'bell' };
       }
       if (type === 'breakthrough') {
-        const bonusChecks = lvl === 1 ? 1 : lvl === 2 ? 1 : lvl === 3 ? 1 : 2;
         let extra = 0;
         if (lvl === 1) extra = this._chance(0.5) ? 1 : 0;
-        else if (lvl >= 2) extra = bonusChecks;
+        else if (lvl === 2) extra = 1;
+        else if (lvl === 3) extra = 2;
         for (let i = 0; i < extra; i++) this.run.pendingDraw.push('check');
         this.run.selectionMode = 'smash';
         this.run.selectionMeta = { type, levelIndex: lvl, uid, bonusChecks: extra };
@@ -611,13 +613,16 @@
         this.run.player.int = Math.max(0, this.run.player.int - 8);
         if (lvl === 3) this.run.player.int = Math.max(0, this.run.player.int - 2); // Lv.MAX: -10 total
         this.run.player.max = Math.max(0, this.run.player.max - gainLoss);
+        this.save.coolOffPenalty = Math.max(0, (this.save.coolOffPenalty || 0) + gainLoss);
         this.run.player.usedCool += 1;
-        const event = { type: 'cool-off', levelIndex: lvl, intBefore: beforeInt, intAfter: this.run.player.int, maxBefore: beforeMax, maxAfter: this.run.player.max, uses: this.run.player.usedCool };
-        if (this.run.player.usedCool >= 3 || this.run.player.max <= 0) {
+        const event = { type: 'cool-off', levelIndex: lvl, intBefore: beforeInt, intAfter: this.run.player.int, maxBefore: beforeMax, maxAfter: this.run.player.max, uses: this.run.player.usedCool, penalty: this.save.coolOffPenalty };
+        if (this.run.player.max <= 0) {
           this.run.selfPolluted = true;
           this.run.phase = 'result';
           this.run.lastResult = { outcome: 'self-pollution', endingId: 'self-pollution', coolEvent: event };
           this.unlockEnding('self-pollution');
+          // The bad ending ends this run: a new attempt starts with a fresh limit.
+          this.save.coolOffPenalty = 0;
           this.persist();
           return { ok: true, needs: 'ending', kind: 'self-pollution', card, info, event };
         }
@@ -640,8 +645,8 @@
         this.run.flags.pukeyPending = { keep };
         this.run.redirectGain = true;
         this.run.pukeyUsed = true;
-        this.run.selectionMode = 'normal';
-        this.run.selectionMeta = null;
+        this.run.selectionMode = 'pukey';
+        this.run.selectionMeta = { type, levelIndex: lvl, uid };
         this.run.selected = [];
         this.persist();
         return { ok: true, needs: 'selection', card, info, mode: 'normal', pukey: true, keep };
@@ -692,13 +697,13 @@
         return { ok: true, kind: 'check', card, info, revealed, extra, targetIndex: glassIndex };
       }
       if (type === 'demons-blessing') {
-        if (glass.abv <= 0) return { ok: false, reason: '水不会被恶魔祝福，别浪费这张牌。' };
         if (tax > 0) this._payTax(tax);
         this._removeCard(uid);
         this.save.stats.cardsPlayed = (this.save.stats.cardsPlayed || 0) + 1;
         const factor = [2, 3, 4, 5][lvl];
         const before = glass.abv;
-        glass.abv = Math.min(99, glass.abv * factor);
+        // The original card also multiplies Water: −3 → −6, −9, −12, −15.
+        glass.abv = before > 0 ? Math.min(99, before * factor) : before * factor;
         glass.boosted = (glass.boosted || 0) + 1;
         glass.revealed = true;
         if (glass.abv > (this.save.stats.maxAbv || 0)) this.save.stats.maxAbv = glass.abv;
@@ -720,7 +725,7 @@
       this._removeCard(uid);
       this.save.stats.cardsPlayed = (this.save.stats.cardsPlayed || 0) + 1;
       this.persist();
-      return { ok: true, kind: 'heaven-or-hell', card, info: check.info, targetIndex: glassIndex, levelIndex: check.info.levelIndex, spinDuration: [1500, 1900, 2400, 3000][check.info.levelIndex] };
+      return { ok: true, kind: 'heaven-or-hell', card, info: check.info, targetIndex: glassIndex, levelIndex: check.info.levelIndex, spinDuration: [1200, 2400, 4800, 12000][check.info.levelIndex] };
     }
     settleHeavenOrHell(glassIndex, toHell) {
       if (!this.run) return { ok: false };
@@ -741,7 +746,12 @@
     // ------------------------------------------------------------------
     //  Drawing / temporary cards
     // ------------------------------------------------------------------
-    _drawForRound(playerGlasses) {
+    _drawForRound(playerGlassInput) {
+      // Accept glass objects (preferred) or slot indices from older callers; numbers used to be
+      // passed here directly, which silently disabled every "next draw guarantees" signature wine.
+      const playerGlasses = (playerGlassInput || [])
+        .map((g) => (typeof g === 'number' ? this.run.glasses[g] : g))
+        .filter(Boolean);
       const added = [];
       const summary = { added: [], purged: false, kept: 0, randomCount: 0 };
       const pukey = this.run.flags.pukeyPending;
@@ -964,7 +974,7 @@
       } else {
         // Ongoing: temporary cards count down, then the draw phase happens.
         res.tempExpired = this._tickTemporary();
-        res.drawSummary = this._drawForRound(playerIdx);
+        res.drawSummary = this._drawForRound(playerIdx.map((i) => glasses[i]));
         // Rule trigger progress
         const dbl = this.ruleActive('double');
         const tri = this.ruleActive('triple');
@@ -1170,7 +1180,7 @@
       if (this.save.coins < item.cost) return { status: 'poor', reason: `还差 ${item.cost - this.save.coins} 枚硬币` };
       return { status: 'available', reason: '' };
     }
-    shopSections() {
+    _shopCatalogSections() {
       const sinItems = D.SIN_ORDER.map((sin) => {
         const s = D.SINS[sin], cur = this.save.sins[sin] || 0;
         if (cur >= 4) {
@@ -1202,19 +1212,84 @@
         key: 'virtue-' + v.id, category: 'virtue', virtue: v.id, name: v.name, glyph: v.glyph || 'heart', color: v.color, cost: 50,
         owned: this.save.virtues.includes(v.id), desc: '饮下后，永久提升醉意上限 +5（下一场对局生效）。', compact: true,
       }));
-      const decorate = (items) => items.map((it) => Object.assign({}, it, this._hubItemState(it)));
       return [
-        { id: 'sin', title: '七宗罪之魂', en: 'SEVEN SINS', blurb: '每一枚罪魂，都是一瓶新酒与一张新酒诡。', items: decorate(sinItems) },
-        { id: 'lost', title: '迷失之魂', en: 'LOST SOULS', blurb: '同时强化三张初始酒诡的等级上限。', items: decorate(lostItems) },
-        { id: 'virtue', title: '美德之魂', en: 'VIRTUES', blurb: '每枚令醉意上限 +5。醉意越高，牌的门槛越高——但别越过那条线。', items: decorate(virtueItems) },
+        { id: 'sin', title: '七宗罪之魂', en: 'SEVEN SINS', blurb: '每一枚罪魂，都是一瓶新酒与一张新酒诡。', items: sinItems },
+        { id: 'lost', title: '迷失之魂', en: 'LOST SOULS', blurb: '同时强化三张初始酒诡的等级上限。', items: lostItems },
+        { id: 'virtue', title: '美德之魂', en: 'VIRTUES', blurb: '每枚令醉意上限 +5。醉意越高，牌的门槛越高——但别越过那条线。', items: virtueItems },
       ];
     }
+    _ensureShopStock() {
+      const hub = this.ensureHub();
+      if (!hub || hub.mode !== 'win') return null;
+      if (!hub.shop || !Array.isArray(hub.shop.offers)) {
+        hub.shop = { offers: this._rollShopOffers(4), picksLeft: 2, rerollsLeft: 1, bought: [], createdAt: Date.now() };
+        this.persist();
+      } else {
+        hub.shop.picksLeft = Math.max(0, Math.min(2, Number(hub.shop.picksLeft ?? 2)));
+        hub.shop.rerollsLeft = Math.max(0, Number(hub.shop.rerollsLeft ?? 0));
+        if (!Array.isArray(hub.shop.bought)) hub.shop.bought = [];
+      }
+      return hub.shop;
+    }
+    _rollShopOffers(n = 4, excludeKeys = []) {
+      const all = this._shopCatalogSections().flatMap((s) => s.items);
+      const candidates = all.filter((it) => !it.owned && !it.locked && !it.maxed);
+      const fresh = candidates.filter((it) => !excludeKeys.includes(it.key));
+      const pool = fresh.length ? fresh : candidates;
+      const groups = {};
+      for (const it of this._shuffle(pool.slice())) (groups[it.category] = groups[it.category] || []).push(it.key);
+      const out = [];
+      for (const cat of this._shuffle(Object.keys(groups))) {
+        const bag = groups[cat];
+        if (bag.length && out.length < n) out.push(bag.pop());
+      }
+      const rest = this._shuffle(Object.values(groups).flat());
+      while (out.length < n && rest.length) {
+        const key = rest.pop();
+        if (key && !out.includes(key)) out.push(key);
+      }
+      // If there are too few fresh candidates to fill the whole shelf, top up with older candidates
+      // only after the new ones are exhausted. Preferring fresh keeps "摇铃换货" meaningful.
+      for (const it of this._shuffle(candidates.filter((x) => !pool.includes(x)))) {
+        if (out.length >= n) break;
+        if (!out.includes(it.key)) out.push(it.key);
+      }
+      return out;
+    }
+    shopState() {
+      const hub = this.ensureHub();
+      if (!hub || hub.mode !== 'win') return null;
+      const shop = this._ensureShopStock();
+      return { offers: shop.offers.slice(), picksLeft: shop.picksLeft, picksUsed: 2 - shop.picksLeft, shopLimit: 2, rerollsLeft: shop.rerollsLeft, bought: shop.bought.slice() };
+    }
+    shopSections() {
+      const hub = this.ensureHub();
+      const shop = hub && hub.mode === 'win' ? this._ensureShopStock() : null;
+      return this._shopCatalogSections().map((sec) => ({
+        ...sec,
+        items: sec.items.map((item) => {
+          const base = this._hubItemState(item);
+          const offered = !!shop && shop.offers.includes(item.key);
+          const boughtTonight = !!shop && shop.bought.includes(item.key);
+          const canBuy = !!shop && offered && !boughtTonight && shop.picksLeft > 0 && base.status === 'available';
+          let shelfReason = '';
+          if (base.status !== 'available') shelfReason = base.reason;
+          else if (boughtTonight) shelfReason = '今晚已带走';
+          else if (!offered) shelfReason = '今晚未上架';
+          else if (shop.picksLeft <= 0) shelfReason = '今晚已选满 2 件';
+          return Object.assign({}, item, base, { offered, boughtTonight, canBuy, shelfReason, shopLimit: 2, picksLeft: shop ? shop.picksLeft : null });
+        }),
+      }));
+    }
     buySoul(key) {
-      if (!this.save.hub || this.save.hub.mode !== 'win') return { ok: false, reason: '只能在打烊后的万魔殿里喝下灵魂。' };
+      const shop = this._ensureShopStock();
+      if (!shop) return { ok: false, reason: '只能在打烊后的万魔殿里喝下灵魂。' };
       const all = this.shopSections().flatMap((s) => s.items);
       const item = all.find((i) => i.key === key);
       if (!item) return { ok: false, reason: '没有这件商品' };
       if (item.status === 'owned') return { ok: false, reason: '已经拥有了' };
+      if (!shop.offers.includes(key)) return { ok: false, reason: '今晚的货架上没有这件灵魂。' };
+      if (shop.picksLeft <= 0) return { ok: false, reason: '今晚只能带走 2 件灵魂。' };
       if (item.status === 'locked') return { ok: false, reason: item.reason };
       if (item.status === 'poor') return { ok: false, reason: item.reason };
       this.save.coins -= item.cost;
@@ -1230,8 +1305,20 @@
         if (!this.save.virtues.includes(item.virtue)) this.save.virtues.push(item.virtue);
         message = `吞下了「${item.name}」。醉意上限 +5。`;
       }
+      shop.picksLeft = Math.max(0, shop.picksLeft - 1);
+      if (!shop.bought.includes(key)) shop.bought.push(key);
       this.persist();
-      return { ok: true, item, cost: item.cost, message, maxIntox: this.playerBaseMax() };
+      return { ok: true, item, cost: item.cost, message, maxIntox: this.playerBaseMax(), picksLeft: shop.picksLeft };
+    }
+    rerollShop() {
+      const hub = this.ensureHub();
+      if (!hub || hub.mode !== 'win') return { ok: false, reason: '只能在打烊后的万魔殿里摇铃换货。' };
+      const shop = this._ensureShopStock();
+      if (shop.rerollsLeft <= 0) return { ok: false, reason: '今晚已经摇过铃了，明晚再来。' };
+      shop.offers = this._rollShopOffers(4, shop.offers.slice());
+      shop.rerollsLeft = Math.max(0, shop.rerollsLeft - 1);
+      this.persist();
+      return { ok: true, offers: shop.offers.slice(), rerollsLeft: shop.rerollsLeft, picksLeft: shop.picksLeft };
     }
     cursedSoulItem() {
       const cur = this.save.cursed || 0;

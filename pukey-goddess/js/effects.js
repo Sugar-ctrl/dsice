@@ -12,6 +12,7 @@
       this.ctx = canvas ? canvas.getContext('2d') : null;
       this.parts = [];
       this.texts = [];
+      this.rings = [];
       this.ambient = [];
       this.running = false;
       this.last = 0;
@@ -44,6 +45,15 @@
     }
 
     setPower(p) { this.power = Math.max(0, Math.min(1, p)); }
+
+    shockwave(x, y, opts = {}) {
+      const duration = opts.duration ?? 0.75;
+      this.rings.push({
+        x, y, color: opts.color ?? '#ffd36b', startRadius: opts.startRadius ?? 12,
+        endRadius: opts.endRadius ?? 420, duration, life: duration,
+        lineWidth: opts.lineWidth ?? 4, delay: opts.delay ?? 0, alpha: opts.alpha ?? 0.8,
+      });
+    }
 
     burst(x, y, opts = {}) {
       const count = opts.count ?? 18;
@@ -174,6 +184,25 @@
         if (p.kind === 'heart') this._drawHeart(ctx, { x, y: p.y, size: p.r * 2.4, color: p.color, rot: Math.sin(p.phase) * 0.5 }, a);
         else if (p.kind === 'bubble') this._drawPart(ctx, { kind: 'bubble', x, y: p.y, size: p.r * 2, color: p.color });
         else { ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = a * 0.22; ctx.beginPath(); ctx.arc(x, p.y, p.r * 3.1, 0, Math.PI * 2); ctx.fill(); }
+        ctx.restore();
+      }
+      // Expanding shockwave rings (player drinking impacts).
+      for (let i = this.rings.length - 1; i >= 0; i--) {
+        const ring = this.rings[i];
+        if (ring.delay > 0) { ring.delay -= dt; continue; }
+        ring.life -= dt;
+        if (ring.life <= 0) { this.rings.splice(i, 1); continue; }
+        const p = 1 - ring.life / ring.duration;
+        const ease = 1 - Math.pow(1 - p, 3);
+        const radius = ring.startRadius + (ring.endRadius - ring.startRadius) * ease;
+        const alpha = Math.pow(1 - p, 1.6) * ring.alpha;
+        const width = Math.max(.8, ring.lineWidth * (1 - p * 0.65));
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha; ctx.strokeStyle = ring.color; ctx.lineWidth = width;
+        ctx.beginPath(); ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = alpha * .38; ctx.lineWidth = Math.max(.8, width * .4);
+        ctx.beginPath(); ctx.arc(ring.x, ring.y, radius * .86, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
       // Foreground particles

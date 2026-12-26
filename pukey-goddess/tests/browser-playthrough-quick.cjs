@@ -33,6 +33,7 @@ async function main() {
       await page.click('#discard-confirm'); await wait(150); continue;
     }
     if (s.modal === 'rule') { await page.click('#rule-accept'); await wait(180); continue; }
+    if (s.modal === 'vn') { const sk = page.locator('#vn-skip'); if (await sk.count()) await sk.click(); await wait(220); continue; }
     if (s.modal) { await wait(200); continue; }
     if (s.result) {
       console.log('RESULT', s.outcome, s.overkill ? 'OVERKILL' : '', 'wins', s.wins, 'losses', s.losses, 'story', s.story, 'cw', s.chapterWins, 'level', s.level, 'coins', s.coins, 'candles', s.candles, 'p', s.p, s.pmax, 'f', s.f, s.fmax);
@@ -45,10 +46,15 @@ async function main() {
         const priorities = ['sin-greed', 'sin-wrath', 'sin-gluttony', 'sin-pride', 'sin-sloth', 'lost', 'virtue-benevolent', 'virtue-hopeful', 'virtue-faithful'];
         if (s.coins >= 50) {
           await page.click('[data-hotspot="shop"]'); await wait(220);
+          if (await page.locator('[data-shop-tab="tonight"]').count()) { await page.locator('[data-shop-tab="tonight"]').click(); await wait(150); }
           for (const key of priorities) {
-            let btn = page.locator(`[data-buy="${key}"]`);
-            if (key.startsWith('virtue')) { if (!(await btn.count())) { await page.locator('[data-shop-tab="virtue"]').click(); await wait(120); btn = page.locator(`[data-buy="${key}"]`); } }
+            const btn = page.locator(`[data-buy="${key}"]`);
             if (await btn.count()) { await btn.click(); await wait(250); }
+          }
+          // New shelf rule (v1.7): pick two; if the preferred picks weren't on tonight's shelf, take any affordable offer it did have.
+          for (let n = 0; n < 2 && s.coins >= 50; n++) {
+            const any = page.locator('.shop-tonight-grid [data-buy]').first();
+            if (await any.count()) { await any.click(); await wait(250); }
           }
           if (await page.locator('.shop-card .modal-actions [data-close]').count()) await page.locator('.shop-card .modal-actions [data-close]').click();
           await wait(250);
@@ -61,7 +67,7 @@ async function main() {
         }
       }
       const cont = page.locator('[data-explore-action="continue"]');
-      if (await cont.count()) { await cont.click(); await until(s2 => s2.scene === 'game' && s2.phase === 'offer' && !s2.busy); } else { console.log('no continue'); break; }
+      if (await cont.count()) { await cont.click(); await until(s2 => s2.scene === 'game' && (s2.modal === 'vn' || (s2.phase === 'offer' && !s2.busy))); } else { console.log('no continue'); break; }
       continue;
     }
     if (s.scene === 'game') {

@@ -20,7 +20,7 @@ async function main() {
   await page.click('#title-primary');
   await page.waitForTimeout(700);
   await shot('intro-01');
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 50; i++) {
     if (await page.locator('#tutorial-start').count()) break;
     if (await page.locator('#vn-layer').count()) {
       await page.mouse.click(800, 780);
@@ -52,9 +52,9 @@ async function main() {
   await page.locator('.glass-choice').nth(0).click(); await page.waitForTimeout(300);
   await shot('game-selected-01');
   await page.click('[data-action="confirm"]');
-  await page.waitForTimeout(620);
+  await page.waitForTimeout(1000);
   await shot('game-resolve-mid-01');
-  await page.waitForTimeout(2400);
+  await page.waitForTimeout(2600);
   await shot('game-after-round-01');
   console.log('after round state', await page.evaluate(() => { const g = window.__game; const u = g.ui; return { phase: g.engine.run && g.engine.run.phase, outcome: g.engine.run && g.engine.run.lastResult && g.engine.run.lastResult.outcome, modal: u.modal && u.modal.kind, result: !!u.lastResult, ending: u.endingOpen, story: g.engine.save.story, level: g.engine.save.level, coins: g.engine.save.coins }; }));
   console.log(logs.join('\n') || 'no console output');

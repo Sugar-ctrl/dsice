@@ -26,11 +26,17 @@
       this.nextStepTime = 0;
       this.trackIndex = 0;
       this.volume = 0.72;
+      this.musicVolume = 1;
+      this.sfxVolume = 1;
+      this.heat = 0;
       this.musicOn = true;
       this.sfxOn = true;
       this.playing = false;
       this.paused = false;
       this._lastHover = 0;
+      this._lastHoverCard = 0;
+      this._lastHoverGlass = 0;
+      this._lastTick = 0;
       // 4-bar progression in D minor: Dm9 | Bbmaj7 | Gm9 | A7b9-ish
       this.prog = [
         { bass: 38, chord: [62, 65, 69, 72, 76] },
@@ -62,8 +68,8 @@
         comp.release.value = 0.24;
         this.musicBus = this.ctx.createGain();
         this.sfxBus = this.ctx.createGain();
-        this.musicBus.gain.value = this.musicOn ? this.volume * 0.54 : 0;
-        this.sfxBus.gain.value = this.sfxOn ? this.volume * 0.8 : 0;
+        this.musicBus.gain.value = this.musicOn ? this.volume * 0.54 * this.musicVolume : 0;
+        this.sfxBus.gain.value = this.sfxOn ? this.volume * 0.8 * this.sfxVolume : 0;
         this.master.gain.value = 0.9;
         this.musicBus.connect(this.master);
         this.sfxBus.connect(this.master);
@@ -86,23 +92,42 @@
       }
     }
 
+    _applyBuses(smooth = true) {
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime;
+      const musicPeak = this.musicOn ? this.volume * 0.54 * this.musicVolume : 0;
+      const sfxPeak = this.sfxOn ? this.volume * 0.8 * this.sfxVolume : 0;
+      this.musicBus.gain.setTargetAtTime(musicPeak, t, smooth ? 0.05 : 0.01);
+      this.sfxBus.gain.setTargetAtTime(sfxPeak, t, smooth ? 0.03 : 0.01);
+    }
+
     setVolume(v) {
       this.volume = Math.max(0, Math.min(1, v));
-      if (!this.ctx) return;
-      this.musicBus.gain.setTargetAtTime(this.musicOn ? this.volume * 0.54 : 0, this.ctx.currentTime, 0.05);
-      this.sfxBus.gain.setTargetAtTime(this.sfxOn ? this.volume * 0.8 : 0, this.ctx.currentTime, 0.03);
+      this._applyBuses();
+    }
+
+    setMusicVolume(v) {
+      this.musicVolume = Math.max(0, Math.min(1, Number(v) || 0));
+      this._applyBuses();
+    }
+
+    setSfxVolume(v) {
+      this.sfxVolume = Math.max(0, Math.min(1, Number(v) || 0));
+      this._applyBuses();
     }
 
     setMusic(on) {
       this.musicOn = !!on;
-      if (!this.ctx) return;
-      this.musicBus.gain.setTargetAtTime(this.musicOn ? this.volume * 0.54 : 0, this.ctx.currentTime, 0.08);
+      this._applyBuses();
     }
 
     setSfx(on) {
       this.sfxOn = !!on;
-      if (!this.ctx) return;
-      this.sfxBus.gain.setTargetAtTime(this.sfxOn ? this.volume * 0.8 : 0, this.ctx.currentTime, 0.04);
+      this._applyBuses();
+    }
+
+    setHeat(v) {
+      this.heat = Math.max(0, Math.min(1, Number(v) || 0));
     }
 
     startMusic(trackIndex) {
@@ -202,6 +227,21 @@
             const dt = ev[0] * stepDur;
             this._lead(t + dt, midi(ev[1]), ev[2] * stepDur * 1.7, 0.022, 'sine');
           }
+        }
+      }
+      // v1.7 — adaptive "heat" layer. As the table gets drunker, extra ghost hats / rim / glassy
+      // answers join the existing track without changing its tempo or the player's controls.
+      const heat = this.heat || 0;
+      if (heat > 0.34) {
+        if (tr.mode === 'swing') {
+          if (s === 2 || s === 6 || s === 10 || s === 14) this._hat(t, false, 0.025 + heat * 0.03);
+          if (heat > 0.62 && s === 14 && bar % 2 === 1) this._stab(t, phrase.chord.slice(1, 4), stepDur * 0.7, 0.02 + heat * 0.022, 1200);
+          if (heat > 0.76 && s === 15) this._rim(t, 0.03 + heat * 0.035);
+        } else if (tr.mode === 'after') {
+          if (s === 6 || s === 14) this._hat(t, false, 0.02 + heat * 0.025);
+          if (heat > 0.62 && (s === 4 || s === 12)) this._rim(t, 0.025 + heat * 0.035);
+        } else if (heat > 0.5 && (s === 7 || s === 15)) {
+          this._glassy(t, midi(phrase.chord[4] + 12), stepDur * 1.3, 0.018 + heat * 0.02);
         }
       }
     }
@@ -370,6 +410,21 @@
         if (now - this._lastHover < 60) return;
         this._lastHover = now;
       }
+      if (name === 'hover-card') {
+        const now = performance.now();
+        if (now - this._lastHoverCard < 110) return;
+        this._lastHoverCard = now;
+      }
+      if (name === 'hover-glass') {
+        const now = performance.now();
+        if (now - this._lastHoverGlass < 120) return;
+        this._lastHoverGlass = now;
+      }
+      if (name === 'tick') {
+        const now = performance.now();
+        if (now - this._lastTick < 55) return;
+        this._lastTick = now;
+      }
       const ctx = this.ctx, t = ctx.currentTime + 0.005, bus = this.sfxBus;
       const tone = (type, f0, f1, dur, peak, delay = 0) => {
         const tt = t + delay;
@@ -394,13 +449,23 @@
         src.start(tt, Math.random(), dur + 0.04);
       };
       switch (name) {
-        case 'hover': tone('sine', 680, 760, 0.04, 0.025); break;
-        case 'click': tone('triangle', 520, 680, 0.07, 0.09); tone('sine', 1040, 1280, 0.09, 0.045, 0.025); break;
-        case 'cancel': tone('triangle', 430, 260, 0.1, 0.07); break;
+        case 'hover': tone('sine', 1180, 1260, 0.035, 0.022); tone('triangle', 590, 630, 0.045, 0.011, 0.008); break;
+        case 'hover-card': noise(0.035, 0.03, 'highpass', 2400, 0, 3600); tone('sine', 980, 1080, 0.05, 0.02); break;
+        case 'hover-glass': tone('sine', 2093, 2110, 0.06, 0.021); tone('sine', 3136, 3150, 0.04, 0.01, 0.015); break;
+        case 'click': noise(0.032, 0.04, 'highpass', 2300, 0, 4200); tone('triangle', 500, 640, 0.075, 0.062); tone('sine', 960, 1240, 0.085, 0.035, 0.02); break;
+        case 'cancel': tone('triangle', 450, 290, 0.1, 0.055); noise(0.035, 0.025, 'bandpass', 650, 0, 320); break;
         case 'open': tone('sine', 440, 660, 0.11, 0.05); tone('sine', 660, 990, 0.12, 0.04, 0.06); break;
         case 'back': tone('sine', 520, 360, 0.12, 0.055); break;
-        case 'card': noise(0.13, 0.14, 'highpass', 1700, 0, 4200); tone('triangle', 1040, 1560, 0.12, 0.055, 0.05); break;
-        case 'select': tone('sine', 740, 990, 0.08, 0.06); tone('triangle', 1480, 1480, 0.12, 0.035, 0.03); break;
+        case 'card': noise(0.12, 0.12, 'highpass', 1700, 0, 4200); tone('triangle', 1040, 1560, 0.12, 0.05, 0.05); break;
+        case 'select': tone('sine', 880, 1175, 0.085, 0.052); tone('sine', 1760, 1760, 0.13, 0.026, 0.03); noise(0.04, 0.03, 'highpass', 2600, 0, 4200); break;
+        case 'confirm': noise(0.045, 0.035, 'highpass', 2300, 0, 3600); tone('triangle', 523, 523, 0.14, 0.064); tone('sine', 784, 880, 0.16, 0.05, 0.05); tone('sine', 1175, 1175, 0.22, 0.032, 0.11); break;
+        case 'reveal': tone('triangle', 1320, 1320, 0.05, 0.032); tone('sine', 1975, 1975, 0.07, 0.02, 0.02); break;
+        case 'swoosh': noise(0.26, 0.065, 'bandpass', 440, 0, 2100); break;
+        case 'handoff-you': tone('sine', 660, 520, 0.18, 0.055); tone('triangle', 330, 330, 0.18, 0.032, 0.04); break;
+        case 'handoff-femme': tone('sine', 880, 1175, 0.15, 0.042); tone('sine', 1480, 1760, 0.18, 0.028, 0.06); break;
+        case 'round-report': [784, 988, 1319].forEach((f, i) => tone('sine', f, f, 0.28, 0.042, i * 0.055)); tone('triangle', 392, 392, 0.2, 0.038); break;
+        case 'tab': tone('triangle', 520, 680, 0.05, 0.03); noise(0.04, 0.024, 'highpass', 2800, 0, 4000); break;
+        case 'tick': tone('sine', 1100, 1100, 0.025, 0.02); break;
         case 'deny': tone('square', 180, 140, 0.12, 0.05); tone('square', 150, 110, 0.14, 0.05, 0.11); break;
         case 'pour': noise(0.52, 0.16, 'bandpass', 470, 0, 1500); tone('sine', 320, 180, 0.35, 0.04, 0.02); tone('sine', 250, 140, 0.3, 0.035, 0.22); break;
         case 'clink':
@@ -408,8 +473,9 @@
           break;
         case 'clink-small': tone('sine', 2900, 2880, 0.16, 0.04); tone('sine', 4160, 4100, 0.13, 0.025); break;
         case 'gulp':
-          tone('sine', 210, 76, 0.16, 0.18); noise(0.12, 0.055, 'bandpass', 550, 0, 250);
-          tone('sine', 180, 68, 0.17, 0.16, 0.2); noise(0.12, 0.05, 'bandpass', 470, 0.2, 220);
+          tone('sine', 208, 76, 0.15, 0.15); noise(0.11, 0.045, 'bandpass', 600, 0, 280);
+          tone('sine', 180, 66, 0.16, 0.135, 0.19); noise(0.1, 0.042, 'bandpass', 500, 0.19, 250);
+          tone('sine', 1560, 1400, 0.07, 0.013, 0.4); noise(0.05, 0.016, 'highpass', 3500, 0.4, 5000);
           break;
         case 'fire': noise(0.38, 0.14, 'bandpass', 900, 0, 2100); noise(0.2, 0.06, 'highpass', 4200, 0.05); tone('sine', 330, 520, 0.32, 0.05); break;
         case 'coin': tone('sine', 1318, 1318, 0.15, 0.07); tone('sine', 1976, 1976, 0.22, 0.06, 0.055); tone('triangle', 2637, 2637, 0.25, 0.04, 0.1); break;

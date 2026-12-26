@@ -122,6 +122,141 @@
   /**
    * 生成哥特式花窗/酒架布景。背景全部由 CSS 渐变与 DOM 酒瓶组成，可随霓虹呼吸。
    */
+  // --------------------------------------------------------------------------
+  //  酒单酒瓶模型（v1.4）：12 款酒各有独立瓶型、瓶塞 / 封蜡、纹章与酒签。
+  //  全部是实时 SVG，颜色取自各酒的 liquid / deep / glow。
+  // --------------------------------------------------------------------------
+  const BOTTLE_SHAPES = {
+    hellmouth: {
+      body: 'M35 21 H65 V45 C65 54 82 58 82 79 V132 Q82 142 73 142 H27 Q18 142 18 132 V79 C18 58 35 54 35 45 Z',
+      cap: '<rect x="36" y="9" width="28" height="9" rx="3" fill="#1f303b"/><path d="M34 17 H66 V30 Q66 38 50 41 Q34 38 34 30 Z" fill="#ca9750"/><path d="M36 29 Q50 35 64 29" fill="none" stroke="#ffe4ad" stroke-width="1.3" opacity=".55"/>',
+      hl: 'M27 85 C23 98 24 117 29 131',
+      motif: '<path d="M50 55 l4 8 8 1 -6 6 2 8 -8 -4 -8 4 2 -8 -6 -6 8 -1Z" fill="none" stroke="#fff1c1" stroke-width="1.7" opacity=".75"/>',
+      label: { y: 89, w: 43, h: 37, rx: 7 },
+    },
+    hellquila: {
+      body: 'M39 27 H61 V39 C62 42 80 44 80 56 V132 Q80 142 70 142 H30 Q20 142 20 132 V56 C20 44 38 42 39 39 Z',
+      cap: '<rect x="36" y="15" width="28" height="15" rx="5" fill="#b97842"/><rect x="35" y="13" width="30" height="5" rx="2" fill="#f0bb79"/><path d="M44 17v9M50 17v11M56 17v9" stroke="#5d321c" stroke-width="1.3" opacity=".65"/>',
+      hl: 'M28 68 C25 86 25 115 30 131',
+      motif: '<path d="M50 58 v11 M50 59 l-6 9 M50 59 l6 9 M39 63 l7 5 M61 63 l-7 5" fill="none" stroke="#ffe3a5" stroke-width="1.6" stroke-linecap="round" opacity=".8"/>',
+      label: { y: 91, w: 48, h: 36, rx: 18 },
+    },
+    water: {
+      body: 'M43 27 H57 V39 C62 46 68 55 67 67 C66 75 61 83 59 94 C57 104 58 112 58 127 Q57 142 50 142 Q43 142 42 127 C42 112 43 104 41 94 C39 83 34 75 33 67 C32 55 38 46 43 39 Z',
+      cap: '<circle cx="50" cy="15" r="10" fill="rgba(117,227,255,.2)" stroke="#bdf7ff" stroke-width="1.5"/><path d="M42 24 H58 V31 H42Z" fill="#2e6176"/><path d="M45 13 Q50 10 55 13" fill="none" stroke="#fff" stroke-width="1.3" opacity=".6"/>',
+      hl: 'M38 68 C35 76 36 83 39 92 M45 108 C42 116 42 125 45 132',
+      motif: '<path d="M50 51 q-5 8 0 12 q5 -4 0 -12Z" fill="#bdf7ff" fill-opacity=".3" stroke="#d6fbff" stroke-width="1.1"/>',
+      label: { y: 85, w: 34, h: 32, rx: 16 },
+    },
+    hellspirytus: {
+      body: 'M44 25 H56 V53 C56 60 68 63 70 78 V131 Q70 142 60 142 H40 Q30 142 30 131 V78 C32 63 44 60 44 53 Z',
+      cap: '<rect x="39" y="10" width="22" height="16" rx="3" fill="#9fb4be"/><rect x="37" y="22" width="26" height="5" rx="1.5" fill="#d7e4e8"/><path d="M43 28 H57" stroke="#fff" stroke-width="1.2" opacity=".6"/><path d="M42 13 v10 M50 13 v10 M58 13 v10" stroke="#526875" stroke-width="1" opacity=".65"/>',
+      hl: 'M36 79 C33 96 33 117 37 132',
+      motif: '<path d="M50 56 C44 65 45 71 50 75 C55 71 56 65 50 56Z" fill="#f5ff9b" fill-opacity=".28" stroke="#f5ff9b" stroke-width="1.4"/><path d="M38 80 H62" stroke="#f5ff9b" stroke-width="1" opacity=".45"/>',
+      label: { y: 88, w: 40, h: 35, rx: 5 },
+    },
+    astaquila: {
+      body: 'M51 24 C46 30 47 36 50 43 C63 46 80 57 82 78 C84 102 76 126 63 137 C55 144 43 143 33 135 C18 123 16 98 23 79 C30 61 42 53 44 45 C45 36 46 30 51 24 Z',
+      cap: '<path d="M48 22 C45 14 51 9 57 11 C58 17 55 22 51 25Z" fill="#f4c36f"/><path d="M53 7 l1.8 4.8 5 .8 -3.6 3.5 .9 5 -4.2 -2.4 -4.2 2.4 .9 -5 -3.6 -3.5 5 -.8Z" fill="#fff2b5"/>',
+      hl: 'M28 88 C25 103 30 121 38 132',
+      motif: '<path d="M28 64 l1.5 3.5 3.6 .6 -2.6 2.5 .6 3.6 -3.1 -1.7 -3.1 1.7 .6 -3.6 -2.6 -2.5 3.6 -.6Z M73 115 l1.3 3 3.1 .5 -2.2 2.2 .5 3 -2.7 -1.5 -2.7 1.5 .5 -3 -2.2 -2.2 3.1 -.5Z" fill="#fff4c3" opacity=".75"/>',
+      label: { y: 88, w: 42, h: 36, rx: 11 },
+    },
+    lucifabsinthe: {
+      body: 'M40 22 H60 V53 C72 56 78 64 78 79 V131 Q78 142 68 142 H32 Q22 142 22 131 V79 C22 64 28 56 40 53 Z',
+      cap: '<rect x="37" y="12" width="26" height="12" rx="3" fill="#c3a35b"/><rect x="35" y="22" width="30" height="5" rx="2" fill="#f4d995"/><path d="M36 29 h28" stroke="#2e492d" stroke-width="1.5" opacity=".65"/>',
+      hl: 'M29 84 C25 100 26 118 32 131',
+      motif: '<path d="M39 71 l2 -10 7 5 4 -12 4 12 7 -5 2 10 Z" fill="none" stroke="#e9ffd3" stroke-width="1.8" stroke-linejoin="round" opacity=".8"/><path d="M59 28 C77 28 83 39 74 49" fill="none" stroke="#f0d58e" stroke-width="2.2" stroke-linecap="round"/><ellipse cx="72" cy="51" rx="5" ry="6.5" fill="none" stroke="#f0d58e" stroke-width="1.4"/>',
+      label: { y: 87, w: 42, h: 40, rx: 19 },
+    },
+    belphemead: {
+      behind: '<path d="M74 68 C96 66 99 103 78 112" fill="none" stroke="#7b5828" stroke-width="8" stroke-linecap="round"/><path d="M76 69 C93 68 95 99 79 109" fill="none" stroke="#ffd681" stroke-width="3.4" stroke-linecap="round" opacity=".65"/>',
+      body: 'M39 45 H61 V55 C79 62 86 82 82 108 C79 130 65 142 50 142 C35 142 21 130 18 108 C14 82 21 62 39 55 Z',
+      cap: '<rect x="39" y="27" width="22" height="17" rx="4" fill="#b68044"/><rect x="35" y="26" width="30" height="7" rx="3" fill="#f0c476"/><path d="M42 42 Q50 46 58 42" fill="none" stroke="#ffe1aa" stroke-width="1.2" opacity=".5"/>',
+      hl: 'M28 76 C23 95 25 118 34 132',
+      motif: '<path d="M50 51 l6 3.5 v7 L50 65 l-6 -3.5 v-7Z" fill="none" stroke="#fff0b5" stroke-width="1.4" opacity=".75"/><circle cx="50" cy="58" r="2.2" fill="#ffe29a" opacity=".8"/>',
+      label: { y: 88, w: 44, h: 38, rx: 10 },
+    },
+    asmoretto: {
+      body: 'M42 22 H58 V42 C68 48 82 64 82 86 C82 108 69 127 50 142 C31 127 18 108 18 86 C18 64 32 48 42 42 Z',
+      cap: '<path d="M45 17 L30 24 L44 29 Z M55 17 L70 24 L56 29 Z" fill="#ffdc8d"/><circle cx="50" cy="23" r="4.5" fill="#ffe9ae"/>',
+      hl: 'M29 82 C25 98 30 115 37 127',
+      motif: '<path d="M50 61 C43 51 30 61 42 71 L50 78 L58 71 C70 61 57 51 50 61Z" fill="none" stroke="#c5f6ff" stroke-width="1.7" opacity=".8"/>',
+      label: { y: 85, w: 42, h: 38, rx: 17 },
+    },
+    satavodka: {
+      body: 'M31 32 H69 L72 50 V132 Q72 142 63 142 H37 Q28 142 28 132 V50 Z',
+      cap: '<rect x="37" y="20" width="26" height="14" rx="2" fill="#8da2ad"/><rect x="35" y="30" width="30" height="5" rx="1.5" fill="#dcebf1"/><path d="M40 23 v8 M46 23 v8 M54 23 v8 M60 23 v8" stroke="#40545f" stroke-width="1" opacity=".6"/>',
+      hl: 'M34 58 C33 80 34 111 36 132',
+      motif: '<path d="M55 57 l-12 15 h8 l-4 12 13 -18 h-8Z" fill="#ffe1ab" fill-opacity=".25" stroke="#ffe1ab" stroke-width="1.4" stroke-linejoin="round"/>',
+      label: { y: 90, w: 42, h: 36, rx: 3 },
+    },
+    mammotreau: {
+      body: 'M42 28 H58 V45 C76 48 87 65 87 88 C87 117 70 142 50 142 C30 142 13 117 13 88 C13 65 24 48 42 45 Z',
+      cap: '<rect x="37" y="13" width="26" height="14" rx="4" fill="#c4924e"/><path d="M35 17 H65 V23 Q55 27 50 27 Q45 27 35 23Z" fill="#f0c174"/><path d="M42 28 v8 M50 27 v11 M58 28 v8" stroke="#ffe0a3" stroke-width="2" opacity=".6"/>',
+      hl: 'M21 88 C18 104 25 121 35 133',
+      motif: '<circle cx="50" cy="65" r="9" fill="#000" fill-opacity=".15" stroke="#fff0b8" stroke-width="1.7"/><path d="M50 58 v14 M44 63 h12 M45 68 h10" stroke="#fff0b8" stroke-width="1.6" fill="none"/>',
+      label: { y: 91, w: 48, h: 38, rx: 19 },
+    },
+    leviavit: {
+      body: 'M41 24 H59 V44 L76 64 L71 131 Q69 142 60 142 H40 Q31 142 29 131 L24 64 L41 44 Z',
+      cap: '<rect x="37" y="12" width="26" height="13" rx="3" fill="#4aa594"/><rect x="36" y="21" width="28" height="5" rx="2" fill="#9ce9d3"/><path d="M38 29 h24" stroke="#d1fff2" stroke-width="1" opacity=".45"/>',
+      inside: '<path d="M22 72 Q31 66 40 72 T58 72 T78 72 M22 84 Q31 78 40 84 T58 84 T78 84" fill="none" stroke="#d1fff2" stroke-width="1.7" opacity=".32"/>',
+      hl: 'M30 73 C27 88 29 112 34 132',
+      motif: '<path d="M50 50 l6 7 -6 7 -6 -7Z" fill="none" stroke="#d1fff2" stroke-width="1.5" opacity=".75"/>',
+      label: { y: 90, w: 40, h: 38, rx: 5 },
+    },
+    beelzebourbon: {
+      body: 'M39 27 H61 V42 C70 42 80 48 80 60 V126 Q80 141 64 142 H36 Q20 141 20 126 V60 C20 48 30 42 39 42 Z',
+      cap: '<rect x="39" y="15" width="22" height="14" rx="4" fill="#b17e4e"/><rect x="35" y="25" width="30" height="7" rx="2" fill="#252a2d"/><path d="M40 17 v13 M50 17 v15 M60 17 v13" stroke="#5a3820" stroke-width="1.1" opacity=".5"/>',
+      inside: '<path d="M28 62 V136 M35 58 V136 M42 56 V136 M58 56 V136 M65 58 V136 M72 62 V136" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="2"/>',
+      hl: 'M29 68 C26 90 30 116 36 132',
+      motif: '<path d="M50 52 v11 M50 53 l-7 9 M50 53 l7 9 M40 58 l5 5 M60 58 l-5 5" fill="none" stroke="#ffe1a3" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>',
+      label: { y: 88, w: 44, h: 38, rx: 11 },
+    },
+  };
+
+  function bottleSVG(d, index = 0) {
+    if (!d) return '';
+    const s = BOTTLE_SHAPES[d.id] || BOTTLE_SHAPES.hellmouth;
+    const u = `btl-${index}-${d.id}-`;
+    const liq = d.liquid || '#8de6ff', deep = d.deep || '#183c49', glow = d.glow || '#eafcff';
+    const lg = s.label || { y: 88, w: 42, h: 36, rx: 7 };
+    const cy = lg.h / 2 - 1, rr = Math.min(lg.w, lg.h) / 2 - 5;
+    const hl = s.hl || 'M29 86 C25 100 27 118 32 131';
+    return `<svg class="bottle-svg bottle-${d.id}" viewBox="0 0 100 150" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="${u}glass" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#061019"/><stop offset=".16" stop-color="${deep}"/><stop offset=".42" stop-color="${liq}"/><stop offset=".56" stop-color="${glow}"/><stop offset=".68" stop-color="${liq}"/><stop offset=".86" stop-color="${deep}"/><stop offset="1" stop-color="#040b12"/>
+        </linearGradient>
+        <linearGradient id="${u}shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".24" stop-color="#fff" stop-opacity="0"/><stop offset=".74" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".46"/></linearGradient>
+        <clipPath id="${u}clip"><path d="${s.body}"/></clipPath>
+      </defs>
+      ${s.behind || ''}
+      <ellipse cx="50" cy="145.3" rx="${s.rx || 29}" ry="4.1" fill="#000" opacity=".4"/>
+      <path d="${s.body}" fill="url(#${u}glass)"/>
+      <g clip-path="url(#${u}clip)">
+        <path d="${s.body}" fill="url(#${u}shade)"/>
+        ${s.inside || ''}
+        <path d="${hl}" fill="none" stroke="${glow}" stroke-width="5.2" stroke-linecap="round" opacity=".13"/>
+        <path d="${hl}" fill="none" stroke="#fff" stroke-width="${s.hlw || 2.8}" stroke-linecap="round" opacity=".45"/>
+      </g>
+      <path d="${s.body}" fill="none" stroke="${glow}" stroke-width="1.35" opacity=".45"/>
+      ${s.cap || ''}
+      ${s.motif || ''}
+      <g transform="translate(${lg.x || 50} ${lg.y})">
+        <rect x="${-lg.w / 2}" y="0" width="${lg.w}" height="${lg.h}" rx="${lg.rx ?? 7}" fill="rgba(4,14,23,.9)" stroke="${glow}" stroke-opacity=".62" stroke-width="1.1"/>
+        <rect x="${-lg.w / 2 + 2.3}" y="2.3" width="${lg.w - 4.6}" height="${lg.h - 4.6}" rx="${Math.max(1, (lg.rx ?? 7) - 2)}" fill="none" stroke="#ffdfa6" stroke-opacity=".36" stroke-width=".8"/>
+        <circle cx="0" cy="${cy}" r="${rr}" fill="#041019" fill-opacity=".45" stroke="#ffe4ac" stroke-opacity=".65" stroke-width=".9"/>
+        <text x="0" y="${cy + .8}" text-anchor="middle" dominant-baseline="central" fill="#fff0ce" font-size="${Math.min(21, lg.h * .56)}" font-family="ZCOOL XiaoWei, KaiTi, STKaiti, serif">${d.stamp || ''}</text>
+        <path d="M-10 ${lg.h - 5.2} H10" stroke="#ffdfa6" stroke-opacity=".35" stroke-width=".8"/>
+      </g>
+    </svg>`;
+  }
+
+  /**
+   * 生成哥特式花窗/酒架布景。背景全部由 CSS 渐变与 DOM 酒瓶组成，可随霓虹呼吸。
+   */
   function buildBarScene(root) {
     if (!root) return;
     const colors = ['#47daff', '#8be6ff', '#ffd76c', '#a8f074', '#9b82ff', '#75e3ff', '#ff9b58', '#7fe4ff'];
@@ -175,5 +310,5 @@
     </g></svg>`;
   }
 
-  window.ShotArt = { icon, soulSVG, heroGlowSVG, buildBarScene, handSVG };
+  window.ShotArt = { icon, soulSVG, heroGlowSVG, buildBarScene, handSVG, bottleSVG };
 })();

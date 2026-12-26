@@ -12,7 +12,7 @@ const path = require('path'); const fs = require('fs');
   await page.evaluate(() => { const g = __game, r = g.engine.run; r.player.int = 5; r.player.max = 60; r.player.hand = [{ uid: 'd99', type: 'double-fist' }]; r.femme.int = 90; r.femme.max = 110; r.femme.rules = []; r.femme.progress = 0; r.limitType = null; r.ruleOffer = null; r.pendingDiscardCount = 0; r.selectionMode = 'normal'; r.selected = []; r.glasses = [1, 1, 99].map((abv, i) => ({ uid: 'g' + i, slot: i, drinkId: i === 2 ? 'mammotreau' : 'hellmouth', originalDrinkId: 'x', baseAbv: abv, abv, originalAbv: abv, revealed: true, boosted: i === 2 ? 2 : 0, transformed: false, consumer: null, smashed: false })); g.renderGame(); });
   await page.waitForTimeout(250); await page.locator('.hand-card[data-uid="d99"]').click(); await page.waitForTimeout(150);
   await page.locator('.glass-choice').nth(0).click(); await page.locator('.glass-choice').nth(1).click(); await page.waitForTimeout(150);
-  await page.click('[data-action="confirm"]'); await page.waitForTimeout(2200);
+  await page.click('[data-action="confirm"]'); await page.waitForTimeout(4200);
   console.log('result:', await page.evaluate(() => { const r = __game.ui.lastResult; return { outcome: r && r.outcome, overkill: r && r.overkill, special: r && r.specialEnding, endings: __game.engine.save.endings }; }));
   await page.screenshot({ path: path.join(out, 'secret-99-result-01.png') });
   await page.click('[data-result-action="primary"]'); await page.waitForTimeout(650);

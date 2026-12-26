@@ -40,13 +40,13 @@ function ok(r, msg) { assert.equal(r.ok, true, msg || r.reason || 'operation fai
   console.log('2 check OK');
 }
 
-// 3. blessing stacks/multiplies and rejects water (without consuming)
+// 3. blessing stacks/multiplies, caps at 99, and also multiplies Water (original behaviour)
 {
   const e = fresh(); e.save.sins.greed = 4; e.run.player.int = 50; e.run.player.max = 70; setGlasses(e, [5, 5, -3], ['hellquila', 'hellquila', 'water']); cards(e, ['demons-blessing', 'demons-blessing']);
   let r = ok(e.applyTargetedCard('c0', 0)); assert.equal(r.factor, 5); assert.equal(e.run.glasses[0].abv, 25);
   r = ok(e.applyTargetedCard('c1', 0)); assert.equal(e.run.glasses[0].abv, 99);
   assert.equal(e.run.player.hand.length, 0);
-  cards(e, ['demons-blessing']); const bad = e.applyTargetedCard('c0', 2); assert.equal(bad.ok, false); assert.equal(e.run.glasses[2].abv, -3); assert.equal(e.run.player.hand.length, 1);
+  cards(e, ['demons-blessing']); const water = ok(e.applyTargetedCard('c0', 2)); assert.equal(water.after, -15); assert.equal(e.run.glasses[2].abv, -15); assert.equal(e.run.player.hand.length, 0);
   console.log('3 blessing OK');
 }
 
@@ -77,14 +77,31 @@ function ok(r, msg) { assert.equal(r.ok, true, msg || r.reason || 'operation fai
   assert.deepEqual(r.playerIdx, []); assert.equal(r.smashedIdx, 0); assert.deepEqual(r.femmeIdx, [1]); assert.equal(r.playerGain, 0); assert.equal(r.femmeDelta, 1);
   assert.ok(e.run.player.hand.some(c => c.type === 'check'));
   console.log('6 breakthrough OK');
+  // Lv.1 gives no Check by default; Lv.2 is a 50% chance, Lv.3 is one, Lv.MAX is two.
+  const p1 = fresh(); p1.random = () => 0.99; p1.save.sins.wrath = 1; p1.run.player.int = 2; setGlasses(p1, [1, 1, 1]); cards(p1, ['breakthrough']); assert.equal(ok(use(p1, 'c0')).extraChecks, 0);
+  const p2 = fresh(); p2.random = () => 0.99; p2.save.sins.wrath = 2; p2.run.player.int = 14; setGlasses(p2, [1, 1, 1]); cards(p2, ['breakthrough']); assert.equal(ok(use(p2, 'c0')).extraChecks, 0);
+  const p2b = fresh(); p2b.random = () => 0.01; p2b.save.sins.wrath = 2; p2b.run.player.int = 14; setGlasses(p2b, [1, 1, 1]); cards(p2b, ['breakthrough']); assert.equal(ok(use(p2b, 'c0')).extraChecks, 1);
+  const p3 = fresh(); p3.save.sins.wrath = 3; p3.run.player.int = 26; setGlasses(p3, [1, 1, 1]); cards(p3, ['breakthrough']); assert.equal(ok(use(p3, 'c0')).extraChecks, 1);
+  const p4 = fresh(); p4.save.sins.wrath = 4; p4.run.player.int = 38; setGlasses(p4, [1, 1, 1]); cards(p4, ['breakthrough']); assert.equal(ok(use(p4, 'c0')).extraChecks, 2);
+  console.log('6b breakthrough level table OK');
 }
 
-// 7. Cool Off decreases int & max; third use triggers Self-Pollution ending
+// 7. Cool Off permanently lowers max (even across bouts); only max reaching 0 triggers Self-Pollution
 {
-  const e = fresh(); e.run.player.int = 30; e.run.player.max = 40; setGlasses(e, [1, 1, 1]); cards(e, ['cool-off', 'cool-off', 'cool-off']);
-  let r = ok(use(e, 'c0')); assert.equal(r.needs, 'none'); assert.equal(e.run.player.int, 22); assert.equal(e.run.player.max, 37);
-  r = ok(use(e, 'c1')); assert.equal(e.run.player.int, 14); assert.equal(e.run.player.max, 34);
-  r = ok(use(e, 'c2')); assert.equal(r.needs, 'ending'); assert.equal(r.kind, 'self-pollution'); assert.equal(e.run.phase, 'result'); assert.ok(e.save.endings.includes('self-pollution'));
+  const e = fresh(); setGlasses(e, [1, 1, 1]);
+  for (const expected of [12, 9, 6, 3]) {
+    e.run.player.int = 30; cards(e, ['cool-off']);
+    const r = ok(use(e, 'c0')); assert.equal(r.needs, 'none'); assert.equal(e.run.player.max, expected); assert.equal(e.save.coolOffPenalty, 15 - expected);
+  }
+  assert.ok(!e.save.endings.includes('self-pollution'), 'three uses alone must not trigger the ending');
+  e.startBout(); assert.equal(e.run.player.max, 3, 'reduced max must survive into a new bout');
+  e.lockOffer(); setGlasses(e, [1, 1, 1]); e.run.player.int = 30; cards(e, ['cool-off']);
+  const r = ok(use(e, 'c0')); assert.equal(r.needs, 'ending'); assert.equal(r.kind, 'self-pollution'); assert.equal(e.run.phase, 'result'); assert.ok(e.save.endings.includes('self-pollution')); assert.equal(e.run.player.max, 0);
+  assert.equal(e.save.coolOffPenalty, 0, 'a self-pollution ending starts a fresh limit for the next run');
+  // Upgraded Cool Off (−2 at Lv.2) needs more uses; the trigger is max 0, not a fixed count of three.
+  const e2 = fresh(); e2.save.lost = 1; e2.run.player.max = 60; e2.run.player.int = 30; setGlasses(e2, [1, 1, 1]);
+  for (let i = 0; i < 3; i++) { e2.run.player.int = 30; cards(e2, ['cool-off']); assert.equal(ok(use(e2, 'c0')).needs, 'none'); }
+  assert.equal(e2.run.player.max, 54); assert.equal(e2.save.coolOffPenalty, 6);
   console.log('7 cool-off OK');
 }
 
@@ -115,6 +132,7 @@ function ok(r, msg) { assert.equal(r.ok, true, msg || r.reason || 'operation fai
 {
   const e = fresh(); e.save.sins.lust = 1; e.run.player.int = 36; e.run.player.max = 40; e.run.femme.max = 50; setGlasses(e, [5, 1, 1]); cards(e, ['pukey-kiss', 'double-fist']);
   let r = ok(use(e, 'c0')); assert.equal(r.needs, 'selection'); assert.equal(r.pukey, true); assert.equal(e.run.redirectGain, true);
+  assert.equal(e.run.selectionMode, 'pukey'); assert.equal(e.canUseCard(e.run.player.hand.find((c) => c.type === 'double-fist')).ok, false, 'no more cards after Pukey Kiss starts selection');
   ok(e.selectGlass(0)); r = ok(e.resolveRound());
   assert.equal(r.playerGain, 0); assert.equal(r.redirected, 5); assert.equal(r.femmeDelta, 6); assert.equal(r.after.playerInt, 36); assert.equal(r.drawSummary.purged, true); assert.equal(e.run.player.hand.length, 0);
   const e2 = fresh(); e2.save.sins.lust = 4; e2.run.player.int = 39; e2.run.player.max = 40; e2.run.femme.max = 50; setGlasses(e2, [1, 1, 1]); cards(e2, ['pukey-kiss']); ok(use(e2, 'c0')); ok(e2.selectGlass(0)); r = ok(e2.resolveRound());

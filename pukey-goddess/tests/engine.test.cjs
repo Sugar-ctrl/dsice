@@ -74,7 +74,7 @@ function testFullPlaythrough(seed) {
       // win hub: buy affordable useful souls
       const shop = engine.shopSections();
       for (const sec of shop) for (const it of sec.items) {
-        if (it.status === 'available' && ['sin', 'lost'].includes(it.category) && engine.save.coins >= 50) engine.buySoul(it.key);
+        if (it.canBuy && ['sin', 'lost'].includes(it.category) && engine.save.coins >= 50) engine.buySoul(it.key);
       }
       if (engine.canClaimMirrorKey()) { engine.claimMirrorKey(); continue; }
       if (engine.mirrorMode() === 'stage') {

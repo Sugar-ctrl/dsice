@@ -37,7 +37,7 @@ const fs = require('fs');
   console.log('after check+blessing', await page.evaluate(() => { const r = window.__game.engine.run; return { hand: r.player.hand.map(c => c.type), glasses: r.glasses.map(g => [g.abv, g.revealed, g.boosted]) }; }));
   await page.locator('.hand-card[data-uid="a3"]').click(); await page.waitForTimeout(350); await shot('cards-double-select-01');
   await page.locator('.glass-choice').nth(0).click(); await page.locator('.glass-choice').nth(2).click(); await page.waitForTimeout(300); await shot('cards-double-ready-01');
-  await page.keyboard.press('Enter'); await page.waitForTimeout(2800); await shot('cards-after-resolve-01');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(4200); await shot('cards-after-resolve-01');
   console.log('after resolve', await page.evaluate(() => { const g = window.__game, r = g.engine.run, u = g.ui, lr = r.lastResult; return { modal: u.modal && u.modal.kind, phase: r.phase, busy: u.busy, res: lr && {outcome: lr.outcome, pIdx: lr.playerIdx, fIdx: lr.femmeIdx, pGain: lr.playerGain, fDelta: lr.femmeDelta, halving: lr.halving}, p: [r.player.int,r.player.max], f:[r.femme.int,r.femme.max], hand: r.player.hand.map(c=>c.type) }; }));
   if (await page.locator('#discard-confirm').count()) {
     const cards = page.locator('.discard-card'); const n = await cards.count();

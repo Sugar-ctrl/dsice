@@ -6,6 +6,7 @@ for (const f of ['data.js', 'engine.js']) vm.runInContext(fs.readFileSync(path.j
 const { Engine } = c.window.ShotEngine; const D = c.window.ShotData;
 const mem = () => { const m = new Map(); return { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)) }; };
 const fresh = () => { const e = new Engine(mem()); e.newGame(); return e; };
+const shelf = (e, keys, picksLeft = 2) => { e.save.hub.shop = { offers: keys.slice(), picksLeft, rerollsLeft: 0, bought: [] }; return e; };
 const got = e => e.save.endings.slice();
 const unlocked = [];
 // 1 perdition: candles 1, lose a round
@@ -21,6 +22,7 @@ const unlocked = [];
   e.save.hub = { mode: 'win', overkill: true, visited: {} };
   const a = e.enterFemmeRoom(); assert.equal(a.ok, true); assert.equal(a.nights, 1); assert.equal(e.save.flags.lustUnlocked, true); assert.ok(!got(e).includes('lussuria'));
   const items = e.shopSections().flatMap(s => s.items); assert.equal(items.find(i => i.key === 'sin-lust').status, 'available');
+  shelf(e, ['sin-lust']);
   assert.equal(e.buySoul('sin-lust').ok, true); assert.equal(e.save.sins.lust, 1);
   for (const n of [2, 3]) { e.save.hub = { mode: 'win', overkill: true, visited: {} }; const rr = e.enterFemmeRoom(); if (n === 2) assert.equal(rr.ending, null); else { assert.equal(rr.ending, 'lussuria'); assert.ok(got(e).includes('lussuria')); unlocked.push('lussuria'); } }
 }
@@ -60,10 +62,13 @@ const unlocked = [];
   const e = fresh(); e.save.hub = { mode: 'win', visited: {} }; e.save.coins = 999; e.save.level = 1;
   let items = e.shopSections().flatMap(s => s.items);
   assert.equal(items.find(i => i.key === 'sin-envy').status, 'locked'); assert.equal(items.find(i => i.key === 'sin-lust').status, 'locked');
-  for (const s of ['pride', 'sloth', 'wrath', 'greed']) assert.equal(e.buySoul('sin-' + s).ok, true);
+  // A shelf only allows two picks; use a fresh shelf (next win) for each pair of purchases in this gating check.
+  for (const s of ['pride', 'sloth', 'wrath', 'greed']) { shelf(e, ['sin-' + s]); assert.equal(e.buySoul('sin-' + s).ok, true); }
+  shelf(e, ['sin-envy', 'lost']);
   items = e.shopSections().flatMap(s => s.items); assert.equal(items.find(i => i.key === 'sin-envy').status, 'available');
   assert.equal(e.buySoul('sin-envy').ok, true); assert.equal(e.buySoul('lost').ok, true); assert.equal(e.save.lost, 1); assert.equal(e.unlockedLevelCount('check'), 2);
-  const max0 = e.playerBaseMax(); assert.equal(e.buySoul('virtue-benevolent').ok, true); assert.equal(e.playerBaseMax(), max0 + 5); assert.equal(e.buySoul('virtue-benevolent').ok, false);
+  const max0 = e.playerBaseMax(); shelf(e, ['virtue-benevolent']);
+  assert.equal(e.buySoul('virtue-benevolent').ok, true); assert.equal(e.playerBaseMax(), max0 + 5); assert.equal(e.buySoul('virtue-benevolent').ok, false);
 }
 // sanity: ids covered in this file (others already tested in engine.cards)
 assert.deepEqual(unlocked.sort(), ['cocytus', 'happy1', 'hell-within', 'lussuria', 'pandora', 'perdition', 'true1', 'true2']);
