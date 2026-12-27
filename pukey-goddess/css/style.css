@@ -1367,3 +1367,160 @@ button, input, .hotspot, .glass-choice { touch-action: manipulation; }
 .player-hud.is-danger { --hud-color: #ffad78; }
 .player-hud.is-danger .hud-value { text-shadow: 0 0 26px rgba(255, 117, 82, .55); }
 body.reduce-motion #drunk-vignette.player-danger { animation: none; }
+
+/* ==========================================================================
+   v2.0 — first 3D stage layer: Three.js renders only the bar room.
+   The 2D DOM counter is hidden only after the GLB is ready, so the original
+   bar stays as a complete fallback on file://, old WebGL or load failure.
+   ========================================================================== */
+.bar3d-host {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+  background: #040b10; opacity: 0; transition: opacity .9s ease;
+}
+.bar3d-host canvas { display: block; width: 1600px; height: 900px; }
+.bar3d-veil {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(3, 9, 14, .42) 0%, rgba(3, 9, 14, 0) 22%, rgba(3, 9, 14, 0) 49%, rgba(2, 7, 10, .4) 66%, rgba(2, 6, 9, .76) 84%, rgba(2, 5, 8, .84) 100%),
+    radial-gradient(ellipse at 50% 38%, transparent 28%, rgba(3, 9, 13, .18) 64%, rgba(1, 5, 8, .5) 100%);
+}
+.game-screen.bar3d-live .bar3d-host { opacity: 1; }
+.bar3d-front {
+  position: absolute; inset: 0; z-index: 16; overflow: hidden; pointer-events: none;
+  opacity: 0; transition: opacity .9s ease;
+}
+.bar3d-front canvas { display: block; width: 1600px; height: 900px; }
+.game-screen.bar3d-live .bar3d-front { opacity: 1; }
+.game-screen.bar3d-live .counter { opacity: 0; visibility: hidden; }
+#stage[data-bar3d="live"][data-scene="game"] #bar-bg { opacity: 0; visibility: hidden; }
+.game-screen.bar3d-live .hero-wrap {
+  left: calc(431px + var(--bar3d-hero-x, 0px));
+  top: calc(51px + var(--bar3d-hero-y, 0px));
+}
+.game-screen.bar3d-live .side-rules {
+  padding: 8px 10px 10px; box-sizing: border-box; isolation: isolate;
+  background: linear-gradient(180deg, rgba(3, 9, 13, .64), rgba(3, 8, 12, .42));
+  border: 1px solid rgba(174, 232, 250, .08); border-radius: 9px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+}
+.game-screen.bar3d-live .rule-empty { background: rgba(3, 8, 12, .62); color: #c3dce4; }
+.game-screen.bar3d-live .offer-tray::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none;
+  left: -42px; right: -42px; top: 46px; bottom: -20px;
+  background: radial-gradient(ellipse at 50% 56%, rgba(2, 7, 10, .55) 0%, rgba(2, 7, 10, .3) 46%, transparent 75%);
+}
+
+/* ==========================================================================
+   v2.2 — 3D after-hours room, world-projected hotspots, centre reticle aim mode
+   ========================================================================== */
+.explore3d-host {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  background: #03090d; opacity: 0; transition: opacity .9s ease;
+}
+.explore3d-host canvas { display: block; width: 1600px; height: 900px; }
+.explore3d-veil {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(2, 7, 10, .66) 0%, rgba(2, 7, 10, .16) 20%, transparent 40%, rgba(2, 5, 8, .16) 68%, rgba(1, 4, 7, .58) 100%),
+    radial-gradient(ellipse at 50% 45%, transparent 38%, rgba(1, 5, 8, .2) 78%, rgba(1, 4, 7, .5) 100%);
+}
+.explore-screen.explore3d-live .explore3d-host { opacity: 1; }
+.explore-screen.explore3d-live .explore-backdrop,
+.explore-screen.explore3d-live .explore-glow { display: none; }
+.explore-screen.explore3d-live .hotspot {
+  transform: translate(-50%, -50%);
+  transition: transform .22s cubic-bezier(.2,1.25,.4,1), filter .25s, opacity .25s;
+  will-change: left, top;
+}
+.explore-screen.explore3d-live .hotspot:hover { transform: translate(-50%, -50%) translateY(-6px) rotate(-.6deg); filter: brightness(1.1); }
+.explore-screen.explore3d-live .hotspot:active { transform: translate(-50%, -50%) scale(.975); }
+.explore-screen.explore3d-live .hotspot.is-offscreen { opacity: 0 !important; visibility: hidden; pointer-events: none; }
+.explore-screen.explore3d-live .hotspot.is-aimed .hotspot-art {
+  border-color: #ffe6a3;
+  box-shadow: 0 0 0 3px rgba(255, 220, 140, .22), 0 0 44px rgba(255, 190, 92, .55), inset 0 0 34px rgba(255, 205, 125, .22);
+}
+.explore-screen.explore3d-live .hotspot.is-aimed .hotspot-label {
+  border-color: #ffe4a0; color: #fff7df; background: rgba(32, 22, 9, .95);
+  box-shadow: 0 0 22px rgba(255, 191, 90, .32);
+}
+.explore-screen.explore3d-live .hotspot.is-aimed .hotspot-art::after {
+  content: ''; position: absolute; inset: -14px; border: 1px solid rgba(255, 228, 163, .8);
+  border-radius: inherit; box-shadow: 0 0 22px rgba(255, 207, 120, .4); pointer-events: none;
+  animation: aimRingPulse 1.35s ease-in-out infinite;
+}
+@keyframes aimRingPulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+.explore3d-reticle {
+  position: absolute; left: 800px; top: 450px; z-index: 41;
+  width: var(--reticle-size, 20px); height: var(--reticle-size, 20px);
+  margin: calc(var(--reticle-size, 20px) * -0.5) 0 0 calc(var(--reticle-size, 20px) * -0.5);
+  pointer-events: none; opacity: 0; transform-origin: 50% 50%;
+  transition: opacity .2s ease, transform .18s ease, filter .18s ease;
+  filter: drop-shadow(0 0 4px rgba(255, 193, 91, .55));
+}
+.explore3d-reticle::before, .explore3d-reticle::after {
+  content: ''; position: absolute; border-radius: 2px; background: #ffe6a8;
+  box-shadow: 0 0 5px rgba(255, 193, 91, .58);
+  transition: background .16s ease, box-shadow .16s ease;
+}
+.explore3d-reticle::before { left: 0; right: 0; top: calc(50% - .75px); height: 1.5px; }
+.explore3d-reticle::after { top: 0; bottom: 0; left: calc(50% - .75px); width: 1.5px; }
+.explore3d-reticle.has-target {
+  transform: scale(1.25); filter: drop-shadow(0 0 8px rgba(255, 204, 105, .9));
+}
+.explore3d-reticle.has-target::before, .explore3d-reticle.has-target::after {
+  background: #fff2c4; box-shadow: 0 0 7px rgba(255, 203, 94, .95);
+}
+.explore-screen.is-aiming, .explore-screen.is-aiming .hotspot { cursor: none; }
+.explore-screen.is-aiming .explore3d-reticle { opacity: var(--reticle-opacity, .85); }
+.explore3d-hint {
+  display: none; position: absolute; right: 50px; top: 100px; z-index: 12; max-width: 570px;
+  padding: 7px 13px; border: 1px solid rgba(193, 239, 255, .16); border-radius: 10px;
+  background: rgba(4, 10, 14, .66); color: #b7d6e0; font-size: 12px; line-height: 1.55;
+  text-align: right; letter-spacing: .02em; pointer-events: none;
+}
+.explore-screen.explore3d-live .explore3d-hint { display: block; }
+.explore-look-btn { display: none; white-space: nowrap; }
+.explore-screen.explore3d-live .explore-look-btn { display: inline-flex; }
+
+/* ==========================================================================
+   v2.5 — battle UI grounding on the 3D bar top + round XP progress strip
+   ========================================================================== */
+.game-screen.bar3d-live .glasses-zone { top: 438px; }
+.game-screen.bar3d-live .zone-caption { top: 410px; }
+#stage.is-resolving .speech-bubble { opacity: 0 !important; animation: none !important; }
+
+.resolution-layer { height: 242px; }
+.res-xp {
+  flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 11px 5px;
+  border: 1px solid rgba(255, 217, 130, .18); border-radius: 8px;
+  background: linear-gradient(90deg, rgba(255, 206, 104, .075), rgba(91, 216, 255, .045) 56%, rgba(5, 17, 26, .22));
+}
+.res-xp-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.res-xp-kicker { font-family: var(--font-latin); font-size: 8.5px; font-weight: 700; letter-spacing: .16em; color: #eac57e; white-space: nowrap; }
+.res-xp-gain { margin-left: auto; font-family: var(--font-latin); font-size: 10px; font-weight: 700; letter-spacing: .05em; color: #c4e9f4; white-space: nowrap; }
+.res-xp-gain b { font-size: 12px; color: #ffe39c; letter-spacing: 0; }
+.res-xp-up {
+  padding: 1px 8px 2px; border: 1px solid rgba(255, 220, 128, .58); border-radius: 99px;
+  background: rgba(255, 203, 92, .13); color: #ffeaad; font-family: var(--font-latin); font-size: 8.5px;
+  font-weight: 800; letter-spacing: .12em; opacity: 0; transform: translateY(2px) scale(.94);
+  transition: opacity .25s ease, transform .32s cubic-bezier(.2,1.5,.3,1); white-space: nowrap;
+}
+.res-xp.is-levelup .res-xp-up { opacity: 1; transform: translateY(0) scale(1); }
+.res-xp-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.res-xp-level { display: inline-flex; align-items: baseline; gap: 3px; min-width: 108px; color: #ffe5a6; font-family: var(--font-latin); font-size: 10px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+.res-xp-level b { font-size: 17px; line-height: 1; letter-spacing: 0; color: #fff1c8; }
+.res-xp-level i { margin: 0 2px; font-style: normal; color: #82dffa; opacity: .78; }
+.res-xp-level em { font-style: normal; color: #78dcf5; font-size: 13px; letter-spacing: 0; }
+.res-xp-level.is-up em { color: #ffe39c; text-shadow: 0 0 14px rgba(255, 201, 92, .48); }
+.res-xp-track { position: relative; flex: 1; height: 11px; overflow: hidden; border: 1px solid rgba(191, 239, 255, .21); border-radius: 2px 7px 2px 7px; background: rgba(0, 7, 12, .62); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .42); }
+.res-xp-track::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(115deg, transparent 0 13px, rgba(223, 247, 255, .08) 13px 14px); }
+.res-xp-fill {
+  position: relative; z-index: 1; height: 100%; width: 0;
+  background: linear-gradient(90deg, #8d7037 0%, #ffd36b 46%, #ffbf72 74%, #61dfff 100%);
+  box-shadow: 0 0 14px rgba(255, 197, 94, .38);
+  transition-property: width; transition-timing-function: cubic-bezier(.22, .8, .24, 1); transition-duration: 0ms;
+}
+.res-xp.is-levelup .res-xp-fill { box-shadow: 0 0 20px rgba(255, 205, 95, .76); }
+.res-xp-count { min-width: 66px; text-align: right; color: #c8e1ea; font-family: var(--font-latin); font-size: 9.5px; font-variant-numeric: tabular-nums; letter-spacing: .02em; white-space: nowrap; }
+.res-xp.is-levelup { border-color: rgba(255, 222, 137, .46); box-shadow: 0 0 24px rgba(255, 193, 86, .1); }
+.res-xp.is-levelup .res-xp-level { text-shadow: 0 0 14px rgba(255, 205, 105, .42); }

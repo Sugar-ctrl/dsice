@@ -7,8 +7,8 @@
   <meta name="description" content="酒鬼女神的酒诡 · 万魔殿夜酌 —— 使用同人角色图集、原创界面与实时合成音乐的网页同人复刻游戏。">
   <title>酒鬼女神的酒诡 · 万魔殿夜酌</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23160b16'/%3E%3Cpath d='M21 15h22l-3 18c-1 6-4 9-8 9s-7-3-8-9z' fill='%23ff4d86' stroke='%23fff1e6' stroke-width='3'/%3E%3Cpath d='M32 42v9M23 54h18' stroke='%23fff1e6' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/fonts/zcool.css">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="assets/fonts/zcool.css?v=2.8.1">
+  <link rel="stylesheet" href="css/style.css?v=2.8.1">
 </head>
 <body>
 <div id="viewport">
@@ -53,11 +53,18 @@
       <div class="title-corner corner-tl"></div>
       <div class="title-corner corner-br"></div>
       <button id="title-music-btn" class="round-btn title-music-btn" title="切换唱片" aria-label="切换唱片">♪</button>
-      <div class="title-version">FAN-MADE WEB TRIBUTE <b>v1.9.1</b> · CUSTOM ART &amp; SYNTH MUSIC</div>
+      <div class="title-version">FAN-MADE WEB TRIBUTE <b>v2.8.1</b> · BLENDER 3D STAGES · CUSTOM ART &amp; SYNTH MUSIC</div>
     </section>
 
     <!-- 游戏主场景 -->
     <section id="game-screen" class="scene game-screen hidden" aria-label="对饮场景">
+      <div id="bar3d-host" class="bar3d-host" aria-hidden="true">
+        <canvas id="bar3d-canvas" width="1600" height="900"></canvas>
+        <div class="bar3d-veil"></div>
+      </div>
+      <div id="bar3d-front" class="bar3d-front" aria-hidden="true">
+        <canvas id="bar3d-front-canvas" width="1600" height="900"></canvas>
+      </div>
       <header class="topbar">
         <div class="brand-mini">
           <span class="brand-horn">♆</span>
@@ -134,9 +141,14 @@
       <div class="resolution-layer" id="resolution-layer" aria-live="assertive" aria-atomic="true"></div>
     </section>
 
-    <!-- 打烊后的万魔殿 / 洗手间探索 -->
-    <section id="explore-screen" class="scene explore-screen hidden" aria-label="打烊后的万魔殿">
-      <div id="explore-root"></div>
+<!-- 打烊后的万魔殿 / 洗手间探索 -->
+<section id="explore-screen" class="scene explore-screen hidden" aria-label="打烊后的万魔殿">
+<div id="explore3d-host" class="explore3d-host" aria-hidden="true">
+  <canvas id="explore3d-canvas" width="1600" height="900"></canvas>
+  <div class="explore3d-veil"></div>
+</div>
+<div id="explore3d-reticle" class="explore3d-reticle" aria-hidden="true"></div>
+<div id="explore-root"></div>
     </section>
 
     <!-- 顶层：粒子、暗角、闪光 -->
@@ -153,11 +165,17 @@
 </div>
 <div id="rotate-hint"><div><span class="phone-rotate">↻</span><strong>把屏幕横过来</strong><p>建议使用电脑浏览器全屏游玩<br>万魔殿的桌子需要一点宽度。</p></div></div>
 
-<script src="js/data.js"></script>
-<script src="js/audio.js"></script>
-<script src="js/art.js"></script>
-<script src="js/effects.js"></script>
-<script src="js/engine.js"></script>
-<script src="js/app.js"></script>
+<script src="js/data.js?v=2.8.1"></script>
+<script src="js/audio.js?v=2.8.1"></script>
+<script src="js/art.js?v=2.8.1"></script>
+<script src="js/effects.js?v=2.8.1"></script>
+<script src="js/engine.js?v=2.8.1"></script>
+<script src="vendor/three.min.js?v=2.8.1"></script>
+<script src="vendor/GLTFLoader.js?v=2.8.1"></script>
+<script src="js/glb-source.js?v=2.8.1"></script>
+<script src="js/shot-light.js?v=2.8.1"></script>
+<script src="js/bar3d.js?v=2.8.1"></script>
+<script src="js/explore3d.js?v=2.8.1"></script>
+<script src="js/app.js?v=2.8.1"></script>
 </body>
 </html>

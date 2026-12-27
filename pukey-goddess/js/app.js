@@ -128,6 +128,10 @@
     document.body.classList.toggle('reduce-motion', !!s.reduceMotion);
     document.body.classList.toggle('pace-brisk', s.pace === 'brisk');
     document.body.classList.toggle('dialogue-large', s.dialogueSize === 'large');
+    const reticleSize = Math.max(16, Math.min(32, Number.isFinite(Number(s.reticleSize)) ? Number(s.reticleSize) : 20));
+    const reticleOpacity = Math.max(.2, Math.min(1, Number.isFinite(Number(s.reticleOpacity)) ? Number(s.reticleOpacity) : .85));
+    document.documentElement.style.setProperty('--reticle-size', reticleSize + 'px');
+    document.documentElement.style.setProperty('--reticle-opacity', String(reticleOpacity));
   }
   function ensureAudio() {
     audio.init();
@@ -191,6 +195,8 @@
       if (dom.drunkVignette) dom.drunkVignette.classList.remove('player-danger');
       if (dom.playerHud) dom.playerHud.classList.remove('is-danger');
     }
+    if (window.ShotBar3D && window.ShotBar3D.setActive) window.ShotBar3D.setActive(name === 'game');
+    if (window.ShotExplore3D && window.ShotExplore3D.setActive) window.ShotExplore3D.setActive(name === 'explore');
   }
   function hideResult() {
     ui.lastResult = null;
@@ -261,7 +267,7 @@
   function resumeGame() {
     ensureAudio();
     if (engine.save.hub) {
-      enterExplore(engine.save.hub.mode, { resume: true });
+      enterExplore(engine.save.hub.mode, { resume: true, autoAim: true });
     } else {
       engine.startBout();
       ui.dealNext = true;
@@ -1163,6 +1169,104 @@
       <span class="res-abv">${signedDelta(g.abv)}°</span>
     </div>`;
   }
+  function roundXpState(res) {
+    const before = res.before || {}, after = res.after || {};
+    const startLevel = Math.max(1, Number(before.level) || 1);
+    const endLevel = Math.max(startLevel, Number(after.level) || startLevel);
+    const startXp = Math.max(0, Number(before.xp) || 0);
+    const endXp = Math.max(0, Number(after.xp) || 0);
+    const levels = [];
+    for (let lv = startLevel; lv <= endLevel; lv++) {
+      const need = lv >= 20 ? 0 : (D.LEVEL_XP_TO_NEXT[lv - 1] || 1);
+      const from = lv === startLevel ? startXp : 0;
+      const to = lv < endLevel ? need : (lv >= 20 ? 0 : endXp);
+      const pct = (n) => need ? Math.max(0, Math.min(100, n / need * 100)) : 100;
+      levels.push({ level: lv, need, from, to, fromPct: pct(from), toPct: pct(to) });
+    }
+    return {
+      startLevel, endLevel, startXp, endXp,
+      gained: Math.max(0, Number(res.xpGained) || 0),
+      levels, leveled: endLevel > startLevel, max: endLevel >= 20,
+    };
+  }
+  function roundXpHTML(res) {
+    const s = roundXpState(res), first = s.levels[0];
+    const fmt = (v, need) => need ? `${v} / ${need}` : 'MAX';
+    const upText = `LEVEL UP${s.leveled ? ` · LV.${s.endLevel}` : ''}`;
+    const upBadge = s.leveled ? `<span class="res-xp-up" aria-live="polite">${upText}</span>` : '';
+    const initial = `Lv.${s.startLevel} · EXP ${fmt(s.startXp, first.need)} · 本轮 +${s.gained} EXP${s.leveled ? ` → Lv.${s.endLevel}` : ''}`;
+    return `<div class="res-xp" id="res-xp" role="group" aria-label="本轮等级经验提升" data-level-from="${s.startLevel}" data-level-to="${s.endLevel}" data-xp-gained="${s.gained}">
+      <div class="res-xp-head">
+        <span class="res-xp-kicker">LEVEL PROGRESS · 本轮成长</span>
+        <span class="res-xp-gain">EXP <b>+${s.gained}</b></span>
+        ${upBadge}
+      </div>
+      <div class="res-xp-row">
+        <span class="res-xp-level"><span class="res-xp-lv-now">LV.<b>${s.startLevel}</b></span></span>
+        <div class="res-xp-track" id="res-xp-track" role="progressbar" aria-label="本轮等级经验进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(first.fromPct)}" aria-valuetext="${esc(initial)}">
+          <div class="res-xp-fill" id="res-xp-fill" style="width:${first.fromPct.toFixed(2)}%"></div>
+        </div>
+        <span class="res-xp-count" id="res-xp-count">${fmt(s.startXp, first.need)}</span>
+      </div>
+    </div>`;
+  }
+  function animateRoundXp(res) {
+    const wrap = document.getElementById('res-xp'); if (!wrap) return;
+    const s = roundXpState(res), stages = s.levels;
+    const fill = document.getElementById('res-xp-fill');
+    const track = document.getElementById('res-xp-track');
+    const count = document.getElementById('res-xp-count');
+    const levelNow = wrap.querySelector('.res-xp-lv-now');
+    const last = stages[stages.length - 1];
+    const finalText = `Lv.${s.startLevel}${s.leveled ? ` → Lv.${s.endLevel}` : ''} · EXP ${last.need ? `${last.to} / ${last.need}` : 'MAX'} · 本轮 +${s.gained} EXP`;
+    if (reduced()) {
+      fill.style.transitionDuration = '0ms';
+      fill.style.width = `${last.toPct.toFixed(2)}%`;
+      track.setAttribute('aria-valuenow', String(Math.round(last.toPct)));
+      track.setAttribute('aria-valuetext', finalText);
+      count.textContent = last.need ? `${last.to} / ${last.need}` : 'MAX';
+      levelNow.innerHTML = `LV.<b>${last.level}</b>`;
+      if (s.leveled) wrap.classList.add('is-levelup');
+      wrap.classList.add('is-done');
+      return;
+    }
+    let index = 0;
+    const runStage = () => {
+      if (!wrap.isConnected) return;
+      const st = stages[index];
+      const duration = pace(Math.max(300, Math.min(760, 1450 / stages.length)));
+      fill.style.transitionDuration = `${duration}ms`;
+      requestAnimationFrame(() => {
+        if (!wrap.isConnected) return;
+        fill.style.width = `${st.toPct.toFixed(2)}%`;
+        track.setAttribute('aria-valuenow', String(Math.round(st.toPct)));
+      });
+      setTimeout(() => {
+        if (!wrap.isConnected) return;
+        count.textContent = st.need ? `${st.to} / ${st.need}` : 'MAX';
+        if (index < stages.length - 1) {
+          index += 1;
+          const ns = stages[index];
+          wrap.classList.add('is-levelup');
+          levelNow.innerHTML = `LV.<b>${ns.level}</b>`;
+          fill.style.transitionDuration = '0ms';
+          fill.style.width = '0%';
+          track.setAttribute('aria-valuenow', '0');
+          count.textContent = ns.need ? `0 / ${ns.need}` : 'MAX';
+          void fill.offsetWidth;
+          runStage();
+        } else {
+          track.setAttribute('aria-valuetext', finalText);
+          wrap.classList.add('is-done');
+          if (s.leveled) wrap.classList.add('is-levelup');
+        }
+      }, duration + 30);
+    };
+    fill.style.transitionDuration = '0ms';
+    fill.style.width = `${stages[0].fromPct.toFixed(2)}%`;
+    count.textContent = stages[0].need ? `${stages[0].from} / ${stages[0].need}` : 'MAX';
+    requestAnimationFrame(() => { if (wrap.isConnected) setTimeout(runStage, 60); });
+  }
   function showResolutionLedger(res) {
     const layer = dom.resolutionLayer; if (!layer) return;
     const run = engine.run;
@@ -1202,6 +1306,7 @@
         <strong class="res-title">这轮，谁喝了哪杯？</strong>
         <span class="res-outcome">${esc(outcomeText)}</span>
       </div>
+      ${roundXpHTML(res)}
       <div class="res-main">
         <div class="res-side res-side-player">
           <div class="res-side-head"><span class="res-owner"><b>YOU</b> 你喝了</span><span class="res-score">${pScore}</span></div>
@@ -1219,6 +1324,7 @@
       </div>
     </div>`;
     void layer.offsetWidth; layer.classList.add('is-on');
+    animateRoundXp(res);
   }
 
   // ---------------------------------------------------------------------------
@@ -1674,8 +1780,8 @@
     if (res.outcome === 'win') {
       hideResult(); ui.moodOverride = null;
       if (res.specialEnding === 'happy2') {
-        showEnding('happy2', { after: () => { if (engine.save.hub) enterExplore('win'); else showTitle(true); } });
-      } else enterExplore('win');
+        showEnding('happy2', { after: () => { if (engine.save.hub) enterExplore('win', { autoAim: true }); else showTitle(true); } });
+      } else enterExplore('win', { autoAim: true });
     }
     else if (res.outcome === 'draw') { hideResult(); ui.moodOverride = null; engine.startBout(); ui.lastHandSig = null; ui.dealNext = true; enterGameScene({ deal: true }); say('offer'); }
     else if (res.outcome === 'loss') {
@@ -1948,7 +2054,7 @@
     ui._endingAfter = null; hideEnding();
     if (after) { after(); return; }
     if (id === 'true2' || id === 'happy1') showTitle(true);
-    else if (engine.save.hub) enterExplore(engine.save.hub.mode, { resume: true });
+    else if (engine.save.hub) enterExplore(engine.save.hub.mode, { resume: true, autoAim: true });
     else showTitle(true);
   }
 
@@ -2066,7 +2172,7 @@
           <div class="help-block"><h4>${ico('heart')} 一点小贴士</h4><p>· 安全余量 = 上限 − 当前醉意 − 1；别把「正好到上限」当作安全。<br>· 多张「恶魔的祝福」可以对同一杯叠加；同一杯最高 99°；它也能对「忘川水」生效。<br>·「冷静」会永久降低醉意上限，削减会跨局保留；上限降到 0 会触发「自污」。<br>· 弃掉超出上限的手牌，每张还能换一点筹码。<br>· 想走真结局路线，留意镜子、她的房门与「呕吐之吻」。<br>· 米露偶尔会“低电量待机”。别拆穿她——递一碗白米饭，她就会重新上线。</p></div>
         </div>
       </div>
-      <div class="help-keys"><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> 选杯</span><span><span class="kbd">Enter</span> 确认 / 继续</span><span><span class="kbd">Esc</span> 取消目标 / 暂停</span><span><span class="kbd">H</span> 规则</span><span><span class="kbd">M</span> 音乐</span><span style="margin-left:auto">同人网页复刻 · 核心规则根据公开资料整理，部分数值与流程为网页节奏做了轻量适配</span></div>
+          <div class="help-keys"><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span> 选杯</span><span><span class="kbd">Enter</span> 确认 / 继续</span><span><span class="kbd">Esc</span> 取消目标 / 暂停</span><span><span class="kbd">Alt</span> 松开准星使用鼠标</span><span><span class="kbd">H</span> 规则</span><span><span class="kbd">M</span> 音乐</span><span style="margin-left:auto">同人网页复刻 · 核心规则根据公开资料整理，部分数值与流程为网页节奏做了轻量适配</span></div>
       <div class="modal-actions"><button type="button" class="mbtn ghost" data-open-profile>${ico('heart')} 鲸女仆档案</button><span class="spacer"></span><button type="button" class="mbtn primary" data-close>懂了，干杯 ${ico('arrowRight')}</button></div>
     </div>`, { dismissible: true, kind: 'help' });
     const profileBtn = getModalRoot().querySelector('[data-open-profile]');
@@ -2106,6 +2212,9 @@
   }
   function openSettings() {
     const s = engine.save.settings;
+    const reticleSize = Math.max(16, Math.min(32, Number.isFinite(Number(s.reticleSize)) ? Number(s.reticleSize) : 20));
+    const reticleOpacity = Math.round(Math.max(.2, Math.min(1, Number.isFinite(Number(s.reticleOpacity)) ? Number(s.reticleOpacity) : .85)) * 100);
+    const reticleFill = Math.round((reticleSize - 16) / 16 * 100);
     mountModal(`<div class="modal-card mid" style="width:860px">
       ${modalCloseButton()}
       <div class="modal-head"><div class="modal-head-copy"><div class="modal-kicker">SOUND & DISPLAY · 调音台</div><h2 class="modal-title">把这一夜调成你喜欢的样子</h2><p class="modal-sub">三首曲子都是为这个网页版原创的实时合成音乐，没有加载任何原作音频。</p></div></div>
@@ -2121,6 +2230,9 @@
         <div class="setting-row"><div class="setting-copy"><strong>动画节拍</strong><span>「利落」会缩短等待、发牌与入场动画；不影响规则和回合时长。</span></div><div class="segmented" role="group" aria-label="动画节拍"><button type="button" class="seg-btn ${s.pace !== 'brisk' ? 'active' : ''}" data-pace="normal" aria-pressed="${s.pace !== 'brisk'}">标准</button><button type="button" class="seg-btn ${s.pace === 'brisk' ? 'active' : ''}" data-pace="brisk" aria-pressed="${s.pace === 'brisk'}">利落</button></div></div>
         <div class="setting-row"><div class="setting-copy"><strong>大字对白</strong><span>放大米露的酒桌气泡与视觉小说对白，适合远一点读。</span></div><button type="button" class="switch ${s.dialogueSize === 'large' ? 'on' : ''}" id="set-dialogue" role="switch" aria-checked="${s.dialogueSize === 'large'}" aria-label="大字对白"></button></div>
         <div class="setting-row"><div class="setting-copy"><strong>减少动态效果</strong><span>关闭大部分晃动、飞牌与过场动画（无障碍选项，优先级最高）</span></div><button type="button" class="switch ${s.reduceMotion ? 'on' : ''}" id="set-motion" role="switch" aria-checked="${s.reduceMotion}" aria-label="减少动态效果"></button></div>
+        <div class="settings-group-label">准星 · RETICLE</div>
+        <div class="setting-row"><div class="setting-copy"><strong>准星大小</strong><span>打烊之后的十字准星尺寸 · 默认 20px，可调 16–32px</span></div><div class="range-wrap"><input type="range" id="set-reticle-size" min="16" max="32" step="1" value="${reticleSize}" style="--fill:${reticleFill}%" aria-label="准星大小"><output id="set-reticle-size-out">${reticleSize}px</output></div></div>
+        <div class="setting-row"><div class="setting-copy"><strong>准星透明度</strong><span>调淡准星，避免遮挡暗处的发光物件</span></div><div class="range-wrap"><input type="range" id="set-reticle-opacity" min="20" max="100" step="5" value="${reticleOpacity}" style="--fill:${reticleOpacity}%" aria-label="准星透明度"><output id="set-reticle-opacity-out">${reticleOpacity}%</output></div></div>
         <div class="settings-group-label">其他 · DATA</div>
         <div class="setting-row" style="border-bottom:none"><div class="setting-copy"><strong>清除存档</strong><span>等级、硬币、收藏、结局都会归零</span></div><button type="button" class="mbtn danger small" id="set-wipe">${ico('trash')} 清除存档</button></div>
       </div>
@@ -2171,6 +2283,28 @@
     bindRange('#set-volume', '#set-volume-out', 'volume', (v) => audio.setVolume(v), { startMusic: true });
     bindRange('#set-music-volume', '#set-music-volume-out', 'musicVolume', (v) => audio.setMusicVolume(v), { startMusic: true, tick: false });
     bindRange('#set-sfx-volume', '#set-sfx-volume-out', 'sfxVolume', (v) => audio.setSfxVolume(v));
+    const reticleSizeRange = $('#set-reticle-size'), reticleSizeOut = $('#set-reticle-size-out');
+    if (reticleSizeRange) {
+      reticleSizeRange.addEventListener('input', () => {
+        const v = Number(reticleSizeRange.value);
+        engine.applySettings({ reticleSize: v }); applyDisplaySettings();
+        reticleSizeRange.style.setProperty('--fill', Math.round((v - 16) / 16 * 100) + '%');
+        reticleSizeOut.textContent = v + 'px';
+        audio.sfx('tick');
+      });
+      reticleSizeRange.addEventListener('change', () => sfx('select'));
+    }
+    const reticleOpacityRange = $('#set-reticle-opacity'), reticleOpacityOut = $('#set-reticle-opacity-out');
+    if (reticleOpacityRange) {
+      reticleOpacityRange.addEventListener('input', () => {
+        const pct = Number(reticleOpacityRange.value);
+        engine.applySettings({ reticleOpacity: pct / 100 }); applyDisplaySettings();
+        reticleOpacityRange.style.setProperty('--fill', pct + '%');
+        reticleOpacityOut.textContent = pct + '%';
+        audio.sfx('tick');
+      });
+      reticleOpacityRange.addEventListener('change', () => sfx('select'));
+    }
     $$('[data-track]', getModalRoot()).forEach((b) => b.addEventListener('click', () => {
       ensureAudio(); const tr = setTrack(Number(b.dataset.track)); renderExploreIfBehind(); sfx('tab'); toast(`唱片已换：${tr.name} · ${tr.sub}`, 'rule', 2200); openSettings();
     }));
@@ -2217,7 +2351,7 @@
     bindEvents();
     showTitle(true);
     ui.didInit = true;
-    window.__game = { engine, audio, ui, D, fx, renderGame, showTitle, renderExplore, enterExplore, showEnding, playCoinGame, startCoinGameWithTarget, lockOfferFlow, confirmSelectionFlow, addCoinsDebug: (n) => { engine.save.coins += n; engine.persist(); updateTopCoins(true); }, version: '1.9.1' };
+    window.__game = { engine, audio, ui, D, fx, renderGame, showTitle, renderExplore, enterExplore, showEnding, playCoinGame, startCoinGameWithTarget, lockOfferFlow, confirmSelectionFlow, addCoinsDebug: (n) => { engine.save.coins += n; engine.persist(); updateTopCoins(true); }, version: '2.8.1' };
   }
   // ---------------------------------------------------------------------------
   //  Exploration hub — Pandæmonium after hours
@@ -2234,16 +2368,20 @@
     audio.setHeat(0);
     dom.exploreScreen.classList.toggle('restroom', engine.save.hub.mode === 'restroom');
     renderExplore();
+    if (opts.autoAim && window.ShotExplore3D) window.ShotExplore3D.beginDefaultAim();
     if (!opts.resume) sfx(engine.save.hub.mode === 'restroom' ? 'back' : 'open');
     if (fx) fx.burst(800, 480, { count: 16, colors: ['#ffd36b', '#8ae6ff', '#fff1dd'], kinds: ['spark'], speed: 170, gravity: -40, life: 1.5, size: 5 });
   }
   function exploreTopActions() {
     const s = engine.save.settings;
+    const lookBtn = engine.save.hub && engine.save.hub.mode !== 'restroom'
+      ? `<button type="button" class="mbtn ghost small explore-look-btn" data-explore-action="look" title="锁定鼠标，用准星选取发光物件">◎ 准星漫游</button>` : '';
     return `<div class="explore-top-actions">
       <div class="coin-chip"><span class="coin-ico">${ico('coin')}</span><strong id="explore-coins">${engine.save.coins}</strong></div>
       <button type="button" class="round-btn top-btn" data-explore-action="collection" title="夜之陈列">▤</button>
       <button type="button" class="round-btn top-btn ${s.music ? '' : 'is-off'}" data-explore-action="music" title="音乐开关">♪</button>
       <button type="button" class="round-btn top-btn" data-explore-action="help" title="酒桌守则">?</button>
+      ${lookBtn}
       <button type="button" class="explore-close" data-explore-action="title">${ico('arrowLeft')} 回到标题</button>
     </div>`;
   }
@@ -2293,6 +2431,7 @@
           <div class="explore-continue-note">下一局：米露的醉意上限 ${engine.currentFemmeMax()} · 目标：第 ${story.roman} 层第 ${Math.min(3, save.chapterWins + 1)} 胜</div>
         </div>
       </div>`;
+      if (window.ShotExplore3D) window.ShotExplore3D.sync();
       return;
     }
     const mm = engine.mirrorMode();
@@ -2314,6 +2453,7 @@
         <div class="explore-heading"><div class="explore-kicker">PANDÆMONIUM AFTER HOURS · 打烊之后</div><h1 class="explore-title">${esc(story.title)}</h1><p class="explore-sub">${esc(story.subtitle)}</p></div>
         ${exploreTopActions()}
       </header>
+      <div class="explore3d-hint">准星模式 · 移动鼠标转动视角 · 按住 Alt 使用鼠标 · Esc 释放鼠标</div>
       <button type="button" class="hotspot shop-hs glow" data-hotspot="shop">
         <span class="hotspot-art"><span class="hotspot-pulse"></span>${ico('soul')}</span><span class="hotspot-label">灵魂酒架</span><span class="hotspot-sub">${shelf && shelf.picksLeft <= 0 ? '今晚的特供已选满 · 明晚再来' : shelf ? `今夜特供 · 还可带走 ${shelf.picksLeft}/2 件` : '吞下一枚魂，换一种醉法'}</span>
       </button>
@@ -2351,6 +2491,7 @@
       </div>
     </div>`;
     syncAudioUI();
+    if (window.ShotExplore3D) window.ShotExplore3D.sync();
   }
   function onExploreClick(e) {
     const hs = e.target.closest('[data-hotspot]');
@@ -2364,6 +2505,7 @@
     else if (a === 'collection') { sfx('open'); openGallery('drinks'); }
     else if (a === 'help') { sfx('open'); openHelp(); }
     else if (a === 'music') { ensureAudio(); toggleMusic(); renderExplore(); }
+    else if (a === 'look') { sfx('open'); if (window.ShotExplore3D) window.ShotExplore3D.requestAim(); }
   }
   function onExploreHotspot(name) {
     if (ui.modal) return;

@@ -19,7 +19,7 @@
   const pad2 = (n) => String(n).padStart(2, '0');
 
   function defaultSettings() {
-    return { music: true, sfx: true, volume: 0.72, musicVolume: 1, sfxVolume: 1, track: 0, reduceMotion: false, pace: 'normal', dialogueSize: 'normal' };
+  return { music: true, sfx: true, volume: 0.72, musicVolume: 1, sfxVolume: 1, track: 0, reduceMotion: false, pace: 'normal', dialogueSize: 'normal', reticleSize: 20, reticleOpacity: 0.85 };
   }
 
   function defaultSave() {
