@@ -42,6 +42,7 @@
     ruleShowHand: false, dealNext: false, pourAnim: false, vnNext: null, vnSkip: null,
     lastResult: null, moodOverride: null, pendingAfterEnding: null, overlayOrigin: 'title', pendingSpeech: null,
     tutorialOpen: false, endingId: null, didInit: false, titleGlowT: 0,
+    flowEpoch: 0, vnCancel: null, coinCancel: null,
   };
   const dom = {};
 
@@ -341,6 +342,7 @@
   //  New game : dialogue + tutorial
   // ---------------------------------------------------------------------------
   async function newGameFlow() {
+    const epoch = ui.flowEpoch;
     setBusy(true);
     engine.newGame(true); // starts the first bout (keeps audio/display preferences)
     ui.lastHandSig = null; ui.dealNext = true;
@@ -348,8 +350,10 @@
     if (!engine.save.flags.tutorialSeen) {
       dom.stage.classList.add('is-cinematic');
       await runIntroDialogue();
+      if (epoch !== ui.flowEpoch) return;
       dom.stage.classList.remove('is-cinematic');
       if (!engine.save.flags.tutorialSeen) await showTutorialModal();
+      if (epoch !== ui.flowEpoch) return;
       engine.markTutorialSeen();
     }
     setBusy(false);
@@ -370,9 +374,10 @@
     return new Promise((resolve) => {
       let idx = 0, typing = false, timer = null, current = '', full = '';
       const root = getModalRoot();
-      const finish = () => { clearInterval(timer); ui.vnNext = null; ui.vnSkip = null; ui.modal = null; root.innerHTML = ''; resolve(); };
+      const finish = () => { clearInterval(timer); ui.vnCancel = null; ui.vnNext = null; ui.vnSkip = null; ui.modal = null; root.innerHTML = ''; resolve(); };
       const completeTyping = () => { clearInterval(timer); typing = false; current = full; const t = $('#vn-text'); if (t) t.textContent = full; const hint = $('#vn-next'); if (hint) hint.style.visibility = 'visible'; };
       const drawLine = () => {
+        ui.vnCancel = finish;
         const line = lines[idx]; full = line.text; current = ''; typing = true;
         const narr = isNarrationLine(line);
         root.innerHTML = `<div class="vn-layer ${opts.className || ''} ${narr ? 'is-narration' : ''}" id="vn-layer" role="dialog" aria-modal="true" tabindex="-1">
@@ -1118,6 +1123,7 @@
   }
   async function lockOfferFlow() {
     if (ui.busy || !engine.run || engine.run.phase !== 'offer') return;
+    const epoch = ui.flowEpoch;
     const res = engine.lockOffer();
     if (!res.ok) { sfx('deny'); toast(esc(res.reason), 'warn'); return; }
     ui.targeting = null; ui.hoverUid = null; setBusy(true);
@@ -1128,6 +1134,7 @@
     fx.coinBurst(1320, 48, 7);
     toast(`酒单锁定 · 本杯筹码 +${res.reward} 已到手`, 'coin', 2200);
     await sleep(reduced() ? 60 : 1100);
+    if (epoch !== ui.flowEpoch) return;
     ui.pourAnim = false; ui.lastHandSig = null;
     setBusy(false);
     renderGame(); updateInspect(); refreshMood();
@@ -1135,6 +1142,7 @@
   }
   async function confirmSelectionFlow() {
     if (ui.busy || !engine.run || engine.run.phase !== 'select' || ui.targeting) return;
+    const epoch = ui.flowEpoch;
     const res = engine.resolveRound();
     if (!res.ok) { sfx('deny'); toast(esc(res.reason), 'warn', 2000); return; }
     sfx('confirm'); ui.targeting = null; ui.hoverUid = null; ui.lastHandSig = null;
@@ -1145,8 +1153,9 @@
     } catch (err) {
       console.error('resolution animation error', err);
     }
+    if (epoch !== ui.flowEpoch) return;
     resetResolutionUI();
-    await handleResolutionEnd(res);
+    await handleResolutionEnd(res, epoch);
   }
   function waapi(el, frames, opts) {
     if (!el || !el.animate || reduced()) return Promise.resolve();
@@ -1373,6 +1382,7 @@
   }
 
   async function animateResolution(res) {
+    const epoch = ui.flowEpoch;
     const run = engine.run;
     const glassEls = $$('.glass-choice', dom.glassesZone);
     if (dom.resolutionLayer) { dom.resolutionLayer.classList.remove('is-on'); dom.resolutionLayer.innerHTML = ''; }
@@ -1390,6 +1400,7 @@
     });
     [0, 70, 140].forEach((d) => setTimeout(() => sfx('reveal'), pace(d)));
     await sleep(reduced() ? 0 : 180);
+    if (epoch !== ui.flowEpoch) return;
     if (res.smashedIdx !== null && glassEls[res.smashedIdx]) {
       const p = glassCenter(res.smashedIdx);
       sfx('smash'); fx.shatter(p.x, p.y - 18); flashScreen('#e8fcff'); shakeStage('soft');
@@ -1397,7 +1408,9 @@
         { transform: 'translate(0,0) rotate(0deg) scale(1)', opacity: 1 },
         { transform: 'translate(18px,-62px) rotate(40deg) scale(.22)', opacity: 0 },
       ], { duration: 330, easing: 'ease-in', fill: 'forwards' });
+      if (epoch !== ui.flowEpoch) return;
       await sleep(reduced() ? 10 : 110);
+      if (epoch !== ui.flowEpoch) return;
     }
     const addOwner = (idx, kind, owner, act, order = 0) => {
       const el = glassEls[idx]; if (!el) return;
@@ -1430,9 +1443,11 @@
     if (res.femmeIdx.length) setTimeout(() => sfx('handoff-femme'), pace(160));
     if (res.playerIdx.length || res.femmeIdx.length) setTimeout(() => sfx('swoosh'), pace(40));
     await sleep(reduced() ? 20 : 300);
+    if (epoch !== ui.flowEpoch) return;
     showResolutionLedger(res);
     sfx('round-report');
     await sleep(reduced() ? 20 : 220);
+    if (epoch !== ui.flowEpoch) return;
     if (res.bellFailed) { sfx('bell-fail'); toast('魔钟哑火了……这一次没能扰乱她的选择。', 'warn', 2800); }
     if (res.bellSuccess) { sfx('bell'); flashScreen('#ffe8a4'); toast('铛——！魔钟奏效 · 她端起了剩下的两杯。', 'good', 2600); }
     if (res.playerIdx.length) sfx('gulp');
@@ -1475,13 +1490,17 @@
       fx.burst(195, 132, { count: 25, colors: ['#ffe37f', '#ff9b67', '#fff'], kinds: ['star', 'spark'], speed: 260, gravity: 90, size: 7 });
     }
     await Promise.all(pMoves.concat(fMoves)).catch(() => {});
+    if (epoch !== ui.flowEpoch) return;
     await sleep(reduced() ? 800 : 1650);
+    if (epoch !== ui.flowEpoch) return;
     glassEls.forEach((el, i) => { if (res.unusedIdx.includes(i) && !reduced()) el.style.opacity = '0'; });
     await sleep(reduced() ? 20 : 180);
+    if (epoch !== ui.flowEpoch) return;
   }
 
-  async function handleResolutionEnd(res) {
+  async function handleResolutionEnd(res, epoch = ui.flowEpoch) {
     if (!res || !res.ok) { setBusy(false); return; }
+    if (epoch !== ui.flowEpoch) return;
     if (['win', 'loss', 'draw'].includes(res.outcome)) { ui.lastHandSig = null; setBusy(false); showResult(res); return; }
     ui.targeting = null; ui.hoverUid = null; ui.lastHandSig = null;
     renderGame({ deal: false });
@@ -1493,7 +1512,9 @@
       if (res.drawSummary.added.some((x) => x.guaranteed)) toast(`新抽到：${uniq.join('、')}${names.length > uniq.length ? ` ×${names.length}` : ''}`, 'rule', 2800);
     }
     if (res.pendingDiscardCount > 0) await discardFlow(res);
+    if (epoch !== ui.flowEpoch) return;
     if (engine.run && engine.run.ruleOffer && !engine.run.ruleOffer.accepted) await ruleOfferFlow();
+    if (epoch !== ui.flowEpoch) return;
     if (!engine.run || engine.run.phase !== 'transition') { setBusy(false); return; }
     const r = engine.beginNextOffer();
     if (!r.ok) { console.error('beginNextOffer failed', r); setBusy(false); return; }
@@ -1637,11 +1658,13 @@
   // ---------------------------------------------------------------------------
   async function startCoinGameWithTarget(uid, index) {
     if (ui.busy) return;
+    const epoch = ui.flowEpoch;
     setBusy(true); ui.targeting = null; ui.hoverUid = null;
     const prep = engine.prepareHeavenOrHell(uid, index);
     if (!prep.ok) { setBusy(false); sfx('deny'); toast(esc(prep.reason), 'warn', 2200); renderGame(); return; }
     ui.lastHandSig = null; renderGame(); updateInspect();
     await playCoinGame(prep);
+    if (epoch !== ui.flowEpoch) return;
   }
   function playCoinGame(prep) {
     return new Promise((resolve) => {
@@ -1688,9 +1711,17 @@
       tickTimer = setInterval(() => { if (spinning) sfx('tickspin'); }, Math.max(72, 130 - lvl * 14));
       // 10 seconds guard: automatically stop if the player hesitates forever.
       let autoStop = setTimeout(() => { if (spinning) stopBtn.click(); }, 14000);
+      const cancelSpin = () => {
+        spinning = false;
+        cancelAnimationFrame(raf); clearInterval(tickTimer); clearTimeout(autoStop);
+        if (ui.coinCancel === cancelSpin) ui.coinCancel = null;
+        resolve(null);
+      };
+      ui.coinCancel = cancelSpin;
       const finishSpin = () => {
         if (!spinning) return;
         spinning = false; cancelAnimationFrame(raf); clearInterval(tickTimer); clearTimeout(autoStop);
+        if (ui.coinCancel === cancelSpin) ui.coinCancel = null;
         const currentMod = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
         const toHell = Math.cos(angle) < 0;
         const targetMod = toHell ? Math.PI : 0;
@@ -1792,11 +1823,13 @@
     }
   }
   async function playCoolOffEnding(res) {
+    const epoch = ui.flowEpoch;
     ui.targeting = null; ui.hoverUid = null; ui.lastHandSig = null; setBusy(true);
     ui.moodOverride = 'laugh'; renderGame(); updateInspect();
     sfx('ice'); flashScreen('#c3f1ff'); shakeStage('hard');
     fx.burst(250, 300, { count: 34, colors: ['#c9f5ff', '#79dcff', '#fff'], kinds: ['shard', 'shard', 'spark'], speed: 360, gravity: 480, size: 9 });
     await sleep(reduced() ? 30 : 650);
+    if (epoch !== ui.flowEpoch) return;
     setBusy(false); ui.moodOverride = null;
     showEnding('self-pollution', { after: () => { engine.startBout(); ui.lastHandSig = null; ui.dealNext = true; enterGameScene({ deal: true }); say('offer'); } });
   }
@@ -2319,6 +2352,181 @@
   function renderExploreIfBehind() { if (ui.scene === 'explore') renderExplore(); }
 
   // ---------------------------------------------------------------------------
+  //  Platform save bridge (qlwq iframe save)
+  // ---------------------------------------------------------------------------
+  function cloneJSON(value, fallback = null) {
+    if (value == null) return fallback;
+    try { return JSON.parse(JSON.stringify(value)); } catch (_) { return fallback; }
+  }
+  function getGameState() {
+    const state = {
+      schema: 1,
+      scene: ui.scene,
+      save: cloneJSON(engine.save, null),
+      run: engine.run ? cloneJSON(engine.run, null) : null,
+    };
+    if (ui.endingOpen && ui.endingId) state.ending = ui.endingId;
+    if (ui.scene === 'game' && engine.run && engine.run.phase === 'select' && ui.targeting && ui.targeting.uid && ui.targeting.type) {
+      state.targeting = { uid: String(ui.targeting.uid), type: String(ui.targeting.type) };
+    }
+    return state;
+  }
+  function canSaveGame() {
+    return !ui.busy;
+  }
+  function restoreRun(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const base = engine._newRun();
+    const rawPlayer = raw.player && typeof raw.player === 'object' ? raw.player : {};
+    const rawFemme = raw.femme && typeof raw.femme === 'object' ? raw.femme : {};
+    const rawFlags = raw.flags && typeof raw.flags === 'object' ? raw.flags : {};
+    const run = Object.assign({}, base, raw);
+    run.player = Object.assign({}, base.player, rawPlayer);
+    run.femme = Object.assign({}, base.femme, rawFemme);
+    run.flags = Object.assign({}, base.flags, rawFlags);
+    run.player.int = Number(run.player.int) || 0;
+    run.player.max = Number.isFinite(Number(run.player.max)) ? Number(run.player.max) : engine.playerBaseMax();
+    run.player.usedCool = Number(run.player.usedCool) || 0;
+    run.player.hand = Array.isArray(rawPlayer.hand)
+      ? rawPlayer.hand.filter((c) => c && typeof c === 'object' && typeof c.type === 'string' && c.uid != null)
+      : [];
+    run.femme.int = Number(run.femme.int) || 0;
+    run.femme.max = Number.isFinite(Number(run.femme.max)) ? Number(run.femme.max) : engine.currentFemmeMax();
+    run.femme.progress = Number(run.femme.progress) || 0;
+    run.femme.rules = Array.isArray(rawFemme.rules) ? rawFemme.rules.filter((id) => typeof id === 'string') : [];
+    run.round = Math.max(0, Number(run.round) || 0);
+    for (const key of ['offer', 'glasses', 'selected', 'pendingDraw']) {
+      run[key] = Array.isArray(raw[key]) ? raw[key] : [];
+    }
+    run.selected = run.selected.filter((i) => Number.isInteger(i));
+    if (!['boot', 'offer', 'select', 'transition', 'result'].includes(run.phase)) run.phase = 'offer';
+    return run;
+  }
+  function restoreTargeting(raw, run) {
+    if (!raw || typeof raw !== 'object' || !run || run.phase !== 'select' || run.selectionMode !== 'normal') return null;
+    const uid = typeof raw.uid === 'string' ? raw.uid : '';
+    const type = typeof raw.type === 'string' ? raw.type : '';
+    if (!uid || !['check', 'demons-blessing', 'heaven-or-hell'].includes(type)) return null;
+    const card = run.player.hand.find((c) => c && String(c.uid) === uid);
+    if (!card || card.type !== type) return null;
+    return { uid: card.uid, type };
+  }
+  function cancelTransientFlows() {
+    ui.flowEpoch += 1;
+    if (typeof ui.vnCancel === 'function') { try { ui.vnCancel(); } catch (_) { /* ignore */ } ui.vnCancel = null; }
+    if (typeof ui.coinCancel === 'function') { try { ui.coinCancel(); } catch (_) { /* ignore */ } ui.coinCancel = null; }
+    closeModal({ keepFocus: true, silent: true });
+    hideSpeech(); hideResult(); hideEnding();
+    resetResolutionUI();
+    setBusy(false);
+    ui.targeting = null; ui.hoverUid = null; ui.moodOverride = null;
+    ui.lastResult = null; ui.dealNext = false; ui.pourAnim = false;
+    ui.pendingSpeech = null; ui.pendingAfterEnding = null; ui.ruleShowHand = false;
+    ui.shopMessage = '';
+    if (dom.stage) dom.stage.classList.remove('is-cinematic', 'is-resolving');
+  }
+  function endingAfterRestore(id) {
+    if (id === 'perdition') {
+      return () => { engine.restartAfterPerdition(); ui.lastHandSig = null; ui.dealNext = true; enterGameScene({ deal: true }); say('offer'); };
+    }
+    if (id === 'self-pollution') {
+      return () => { engine.startBout(); ui.lastHandSig = null; ui.dealNext = true; enterGameScene({ deal: true }); say('offer'); };
+    }
+    if (id === 'true2' || id === 'happy1') return () => showTitle(true);
+    if (id === 'happy2') return () => { if (engine.save.hub) enterExplore('win', { autoAim: true }); else showTitle(true); };
+    return () => {
+      ui.moodOverride = null;
+      if (!engine.save.hub) { showTitle(true); return; }
+      if (ui.scene === 'explore') { renderExplore(); return; }
+      enterExplore(engine.save.hub.mode, { resume: true, autoAim: true });
+    };
+  }
+  function resumeSavedTransition() {
+    const run = engine.run;
+    if (!run || run.phase !== 'transition') { setBusy(false); return; }
+    (async () => {
+      try {
+        if (run.pendingDiscardCount > 0) await discardFlow(null);
+        if (engine.run && engine.run.ruleOffer && !engine.run.ruleOffer.accepted) await ruleOfferFlow();
+        if (!engine.run || engine.run.phase !== 'transition') { setBusy(false); return; }
+        const r = engine.beginNextOffer();
+        if (!r.ok) { console.error('restore beginNextOffer failed', r); setBusy(false); return; }
+        ui.lastHandSig = null; ui.dealNext = false; ui.moodOverride = null;
+        setBusy(false);
+        renderGame(); updateInspect(); refreshMood();
+        const pendingSpeech = ui.pendingSpeech; ui.pendingSpeech = null;
+        if (pendingSpeech) setSpeech(pendingSpeech); else say('offer');
+      } catch (err) {
+        console.error('restore transition failed', err);
+        setBusy(false);
+      }
+    })();
+  }
+  function setGameState(saved) {
+    const incoming = saved && typeof saved === 'object' ? saved : {};
+    const saveSource = incoming.save && typeof incoming.save === 'object' ? incoming.save : null;
+    cancelTransientFlows();
+    engine.save = window.ShotEngine.mergeSave(saveSource || window.ShotEngine.defaultSave());
+    engine.run = null;
+    engine.persist();
+    applyAudioSettings();
+    applyDisplaySettings();
+    ui.lastHandSig = null; ui.lastCoins = null;
+    const scene = incoming.scene === 'game' || incoming.scene === 'explore' ? incoming.scene : 'title';
+    if (scene === 'explore' && engine.save.hub) {
+      engine.run = restoreRun(incoming.run);
+      enterExplore(engine.save.hub.mode, { resume: true });
+      if (incoming.ending && D.ENDING_MAP[incoming.ending]) showEnding(incoming.ending, { after: endingAfterRestore(incoming.ending) });
+      return;
+    }
+    const run = scene === 'game' ? restoreRun(incoming.run) : null;
+    if (scene === 'game' && run) {
+      engine.run = run;
+      const restoredTarget = restoreTargeting(incoming.targeting, run);
+      if (run.phase === 'offer' || run.phase === 'select' || run.phase === 'result') {
+        enterGameScene({ deal: false });
+        if (restoredTarget) { ui.targeting = restoredTarget; renderGame(); updateInspect(); }
+        if (incoming.ending && D.ENDING_MAP[incoming.ending]) {
+          showEnding(incoming.ending, { after: endingAfterRestore(incoming.ending) });
+        } else if (run.phase === 'result') {
+          const last = run.lastResult;
+          if (last && ['win', 'loss', 'draw'].includes(last.outcome)) {
+            showResult(last);
+          } else if (last && last.outcome === 'self-pollution') {
+            showEnding('self-pollution', { after: endingAfterRestore('self-pollution') });
+          } else {
+            const next = engine.beginNextOffer();
+            if (next.ok) { ui.lastHandSig = null; renderGame(); say('offer'); }
+            else showTitle(true);
+          }
+        } else if (run.phase === 'offer') {
+          say('offer');
+        } else {
+          updateInspect(); refreshMood();
+        }
+        return;
+      }
+      if (run.phase === 'boot') {
+        engine.beginNextOffer();
+        enterGameScene({ deal: false });
+        say('offer');
+        return;
+      }
+      enterGameScene({ deal: false });
+      setBusy(true);
+      setTimeout(resumeSavedTransition, 0);
+      return;
+    }
+    engine.run = null;
+    showTitle(true);
+  }
+  function attachSaveBridge() {
+    const bridge = window.QlwqFrameBridge;
+    if (!bridge || typeof bridge.attach !== 'function') return;
+    bridge.attach({ getState: getGameState, setState: setGameState, canSave: canSaveGame });
+  }
+
+  // ---------------------------------------------------------------------------
   //  Boot
   // ---------------------------------------------------------------------------
   function init() {
@@ -2351,7 +2559,8 @@
     bindEvents();
     showTitle(true);
     ui.didInit = true;
-    window.__game = { engine, audio, ui, D, fx, renderGame, showTitle, renderExplore, enterExplore, showEnding, playCoinGame, startCoinGameWithTarget, lockOfferFlow, confirmSelectionFlow, addCoinsDebug: (n) => { engine.save.coins += n; engine.persist(); updateTopCoins(true); }, version: '2.8.1' };
+    window.__game = { engine, audio, ui, D, fx, renderGame, showTitle, renderExplore, enterExplore, showEnding, playCoinGame, startCoinGameWithTarget, lockOfferFlow, confirmSelectionFlow, getState: getGameState, setState: setGameState, canSave: canSaveGame, addCoinsDebug: (n) => { engine.save.coins += n; engine.persist(); updateTopCoins(true); }, version: '2.8.2' };
+    attachSaveBridge();
   }
   // ---------------------------------------------------------------------------
   //  Exploration hub — Pandæmonium after hours
@@ -2534,6 +2743,7 @@
   }
   async function leaveExplore() {
     if (ui.busy) return;
+    const epoch = ui.flowEpoch;
     const hub = engine.save.hub;
     if (hub && hub.mode === 'win' && engine.mirrorMode() !== 'idle') {
       sfx('open'); toast('铜镜在看着你。先处理完这件事，再回酒桌吧。', 'info', 2200); handleMirror(); return;
@@ -2549,8 +2759,9 @@
     try {
       await runReturnDialogue(kind, stage, engine.save.flags.storyCleared);
     } finally {
-      setBusy(false);
+      if (epoch === ui.flowEpoch) setBusy(false);
     }
+    if (epoch !== ui.flowEpoch) return;
     refreshMood();
     say('offer');
     sfx('select');
