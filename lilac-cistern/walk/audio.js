@@ -1,7 +1,9 @@
 /*
  * LILAC CISTERN · CHLORINE WARD — procedural sound effects for the free-walk prototype.
  *
- * No audio files, no network, and NO BACKGROUND MUSIC. Everything is synthesised from
+ * All SFX are synthesised except the CC0 wade/splash recordings, and the ONLY music is the
+ * user-supplied pause-menu track (pause_theme.flac, looped through WebAudio at a very low
+ * level, only while the pause menu is open; it still obeys the master mute).
  * short filtered-noise / damped-sine one-shots and two very quiet filtered-noise room
  * beds (air + water). Footsteps are the centre of the design: layered heel / ceramic tap /
  * body thump / wet scrape for four surfaces, alternate-foot stereo panning, stride driven
@@ -128,6 +130,9 @@ export function createAudioEngine() {
     preloadWanted: false, loading: false, ready: false, error: null,
     wade: [], splash: null, lastWade: -1, wadePlays: 0, splashPlays: 0, lastPlayed: null,
   };
+  const PAUSE_MUSIC_LEVEL = 0.035;
+  const PAUSE_MUSIC_FILE = 'pause_theme.flac';
+  const pauseMusic = { buffer: null, loading: false, ready: false, error: null, wanted: false, preloadWanted: false, voice: null, plays: 0 };
   const stats = {
     steps: 0, bumps: 0, splashes: 0, ui: 0, shutters: 0, drips: 0, knocks: 0,
     bySurface: { tile: 0, mosaic: 0, wade: 0, tunnel: 0 },
@@ -167,6 +172,61 @@ export function createAudioEngine() {
   function preloadWade() {
     sampleState.preloadWanted = true;
     loadWadeSamples();
+  }
+
+  function loadPauseMusic() {
+    if (!ctx || pauseMusic.ready || pauseMusic.loading) return false;
+    pauseMusic.loading = true; pauseMusic.error = null;
+    fetch(new URL(PAUSE_MUSIC_FILE, SAMPLE_BASE))
+      .then((res) => { if (!res.ok) throw new Error(PAUSE_MUSIC_FILE + ' HTTP ' + res.status); return res.arrayBuffer(); })
+      .then((ab) => ctx.decodeAudioData(ab))
+      .then((buf) => {
+        pauseMusic.buffer = buf; pauseMusic.loading = false; pauseMusic.ready = true;
+        if (pauseMusic.wanted) startPauseVoice();
+      })
+      .catch((err) => { pauseMusic.loading = false; pauseMusic.error = String((err && err.message) || err); });
+    return true;
+  }
+  function preloadPauseMusic() {
+    pauseMusic.preloadWanted = true;
+    if (ctx) loadPauseMusic();
+    return pauseMusic.ready;
+  }
+  function startPauseVoice() {
+    if (!ctx || !nodes || !pauseMusic.buffer || !pauseMusic.wanted) return false;
+    if (pauseMusic.voice) return true;
+    const src = ctx.createBufferSource(); src.buffer = pauseMusic.buffer; src.loop = true;
+    const gain = ctx.createGain(); const t = ctx.currentTime;
+    try { gain.gain.setValueAtTime(0, t); gain.gain.linearRampToValueAtTime(PAUSE_MUSIC_LEVEL, t + 2.4); }
+    catch (err) { gain.gain.value = PAUSE_MUSIC_LEVEL; }
+    src.connect(gain); gain.connect(nodes.master);
+    const voice = { src, gain };
+    pauseMusic.voice = voice; pauseMusic.plays++;
+    src.onended = () => { if (pauseMusic.voice === voice) pauseMusic.voice = null; };
+    try { src.start(t); } catch (err) { pauseMusic.voice = null; try { src.disconnect(); gain.disconnect(); } catch (err2) { /* */ } return false; }
+    return true;
+  }
+  function setPauseMusic(on) {
+    const want = !!on; pauseMusic.wanted = want;
+    if (!ctx || !nodes) return false;
+    if (want) {
+      if (pauseMusic.voice) {
+        const t = ctx.currentTime;
+        try { pauseMusic.voice.gain.gain.cancelScheduledValues(t); pauseMusic.voice.gain.gain.setTargetAtTime(PAUSE_MUSIC_LEVEL, t, 0.55); } catch (err) { /* */ }
+      } else if (pauseMusic.buffer) startPauseVoice();
+      else loadPauseMusic();
+    } else if (pauseMusic.voice) {
+      const v = pauseMusic.voice, t = ctx.currentTime;
+      try { v.gain.gain.cancelScheduledValues(t); v.gain.gain.setTargetAtTime(0, t, 0.42); } catch (err) { /* */ }
+      setTimeout(() => {
+        if (pauseMusic.voice === v && !pauseMusic.wanted) {
+          try { v.src.stop(); } catch (err) { /* */ }
+          try { v.src.disconnect(); v.gain.disconnect(); } catch (err) { /* */ }
+          pauseMusic.voice = null;
+        }
+      }, 2400);
+    }
+    return !!(pauseMusic.voice && pauseMusic.wanted);
   }
 
   function playWadeSample(intensity, pan) {
@@ -277,9 +337,11 @@ export function createAudioEngine() {
       catch (e) { try { ctx = new AC(); } catch (e2) { ctx = null; return false; } }
     }
     if (!nodes && !graphTimer) {
-      try { buildGraph(); applyProfile(); applyAmbience(); }
+      try { buildGraph(); applyProfile(); applyAmbience(); if (pauseMusic.wanted) startPauseVoice(); }
       catch (e) { nodes = null; return false; }
     }
+    if (pauseMusic.preloadWanted) loadPauseMusic();
+    if (pauseMusic.wanted) startPauseVoice();
     return !!nodes;
   }
 
@@ -295,13 +357,15 @@ export function createAudioEngine() {
     }
     unlocked = true;
     if (sampleState.preloadWanted) loadWadeSamples();
+    if (pauseMusic.preloadWanted) loadPauseMusic();
+    if (pauseMusic.wanted) startPauseVoice();
     if (!nodes) {
       // Building a Convolver + noise loops is a few tens of ms; defer it off the input
       // handler so the first click/key (and the 360° crossfade) never stalls behind it.
       if (!graphTimer) graphTimer = setTimeout(() => {
         graphTimer = null;
         if (!ctx || nodes) return;
-        try { buildGraph(); applyProfile(); applyAmbience(); }
+        try { buildGraph(); applyProfile(); applyAmbience(); if (pauseMusic.wanted) startPauseVoice(); }
         catch (e) { nodes = null; return; }
         if (pendingCue) { const q = pendingCue; pendingCue = null; ui(q); }
       }, 900);
@@ -506,6 +570,34 @@ export function createAudioEngine() {
     stats.shutters++; stats.lastEvent = 'shutter';
   }
 
+  // M3 first-bloom cues: very quiet procedural tones, all respecting the mute switch.
+  function m3Clue() {
+    if (!ctx || !unlocked || muted || !nodes) return;
+    const t = ctx.currentTime + 0.004;
+    const out = makeVoice(0);
+    sineHit(out, { t, f0: 680, f1: 830, dur: 0.16, gain: 0.036, attack: 0.018 });
+    sineHit(out, { t: t + 0.085, f0: 920, f1: 1080, dur: 0.20, gain: 0.025, attack: 0.022 });
+    stats.ui++; stats.lastEvent = 'm3:clue';
+  }
+  function m3Found() {
+    if (!ctx || !unlocked || muted || !nodes) return;
+    const t = ctx.currentTime + 0.004;
+    const out = makeVoice(0);
+    sineHit(out, { t, f0: 523.25, dur: 0.28, gain: 0.036, attack: 0.025 });
+    sineHit(out, { t: t + 0.11, f0: 659.25, dur: 0.30, gain: 0.032, attack: 0.025 });
+    sineHit(out, { t: t + 0.22, f0: 783.99, dur: 0.42, gain: 0.038, attack: 0.03 });
+    noiseHit(out, { t: t + 0.22, dur: 0.18, gain: 0.022, type: 'bandpass', freq: 3400, q: 0.8, attack: 0.05 });
+    stats.ui++; stats.lastEvent = 'm3:found';
+  }
+  function m3Fail() {
+    if (!ctx || !unlocked || muted || !nodes) return;
+    const t = ctx.currentTime + 0.004;
+    const out = makeVoice(0);
+    sineHit(out, { t, f0: 196, f1: 147, dur: 0.18, gain: 0.04, attack: 0.012 });
+    noiseHit(out, { t, dur: 0.08, gain: 0.025, type: 'lowpass', freq: 420, q: 0.6 });
+    stats.ui++; stats.lastEvent = 'm3:fail';
+  }
+
   function scheduleDrip(t) {
     const pan = (Math.random() * 2 - 1) * 0.68;
     const out = makeVoice(pan);
@@ -578,8 +670,14 @@ export function createAudioEngine() {
       sampleRate: ctx ? ctx.sampleRate : null,
       muted,
       playing,
-      hasBackgroundMusic: false,
+      hasBackgroundMusic: !!(pauseMusic.ready || pauseMusic.loading || pauseMusic.preloadWanted),
       hasAudioElement: false,
+      pauseMusic: {
+        file: PAUSE_MUSIC_FILE, ready: pauseMusic.ready, loading: pauseMusic.loading, error: pauseMusic.error,
+        duration: (pauseMusic.ready && pauseMusic.buffer) ? +pauseMusic.buffer.duration.toFixed(2) : null,
+        wanted: pauseMusic.wanted, playing: !!pauseMusic.voice, audible: !!(pauseMusic.voice && pauseMusic.wanted && !muted && ctx && ctx.state === 'running'),
+        volume: PAUSE_MUSIC_LEVEL, loop: true, fadeInSeconds: 2.4, fadeOutSeconds: 1.2, plays: pauseMusic.plays,
+      },
       profile: activeProfile,
       label: p.label,
       surface: lastSurface,
@@ -604,7 +702,7 @@ export function createAudioEngine() {
         lowpassHz: x.lowpass, echoWet: x.echoWet, verbWet: x.verbWet,
       }])),
       ambience: nodes ? { airLevel: +nodes.airGain.gain.value.toFixed(4),
-        waterLevel: +nodes.waterGain.gain.value.toFixed(4), music: false } : null,
+        waterLevel: +nodes.waterGain.gain.value.toFixed(4), music: !!(pauseMusic.voice && pauseMusic.wanted) } : null,
       meter: rms === null ? null : { rms: +rms.toFixed(5) },
       stats: { steps: stats.steps, bumps: stats.bumps, splashes: stats.splashes, ui: stats.ui, shutters: stats.shutters, drips: stats.drips,
         knocks: stats.knocks, bySurface: { ...stats.bySurface },
@@ -613,7 +711,7 @@ export function createAudioEngine() {
   }
 
   return {
-    prewarm, unlock, preloadWade, update, motion, bump, splash, ui, shutter, setPlaying, resetMotion, toggleMuted,
+    prewarm, unlock, preloadWade, preloadPauseMusic, setPauseMusic, update, motion, bump, splash, ui, shutter, m3Clue, m3Found, m3Fail, setPlaying, resetMotion, toggleMuted,
     getState, profileLabel: () => profile().label, profileKey: () => activeProfile,
     get muted() { return muted; },
   };

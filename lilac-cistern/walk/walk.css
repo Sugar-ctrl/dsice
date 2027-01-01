@@ -555,6 +555,10 @@ body.hide-ui .hud-top, body.hide-ui .hud-bottom { opacity: 0; visibility: hidden
 .rec-enter-btn:focus-visible, .rec-button:focus-visible, .deck .quality-switch button:focus-visible, .audio-toggle:focus-visible, .diag summary:focus-visible { outline: 2px solid #bce6d1; outline-offset: 3px; }
 .rec-enter-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff5949; box-shadow: 0 0 12px rgba(255, 89, 73, 0.85); animation: recBlink 1.5s steps(2, end) infinite; }
 .rec-enter-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.title-skip-guide { display: inline-flex; align-items: center; gap: 8px; margin-left: 18px; vertical-align: middle; color: #b8d0c2; font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; cursor: pointer; user-select: none; }
+.title-skip-guide input { width: 14px; height: 14px; margin: 0; accent-color: #bce6d1; cursor: pointer; }
+.title-skip-guide:hover { color: #e8f2e9; }
+.title-skip-guide input:focus-visible { outline: 2px solid #bce6d1; outline-offset: 3px; }
 
 /* pause / summary decks */
 .deck {
@@ -918,4 +922,57 @@ body.hide-ui .hud-top, body.hide-ui .hud-bottom { opacity: 0; visibility: hidden
   .play-guide { gap: 6px; padding: 7px 10px; font-size: 10.5px; }
   .play-guide .guide-keys { font-size: 9px; padding: 1px 4px; }
   .play-guide .guide-microsep { display: none; }
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   M3 — first bloom: transient notice + optional photo confirmation card.
+   The notice is never a persistent HUD: only goal at run start, short clue
+   discoveries and flower feedback. It sits just above the onboarding guide.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.m3-notice {
+  position: fixed; z-index: 41; left: 50%; bottom: calc(clamp(18px, 3.6vh, 34px) + 56px);
+  max-width: calc(100vw - 32px); padding: 8px 16px 8px 14px; border: 1px solid rgba(176, 226, 200, 0.38); border-radius: 2px;
+  background: rgba(2, 12, 8, 0.88); color: #ecf7eb; font-family: var(--cn); font-size: 12px;
+  line-height: 1.5; letter-spacing: 0.05em; text-align: center; white-space: nowrap;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 8px 24px rgba(0, 0, 0, 0.28);
+  pointer-events: none; user-select: none; opacity: 0; visibility: hidden;
+  transform: translate(-50%, 8px); transition: opacity 0.32s ease, transform 0.32s ease, visibility 0s linear 0.32s;
+}
+.m3-notice::before { content: "◈"; margin-right: 7px; color: #bcefd2; }
+.m3-notice.visible { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0s; }
+.m3-notice.clue { border-color: rgba(247, 225, 162, 0.54); color: #f5f1dc; }
+.m3-notice.clue::before { color: #f3dd9d; }
+.m3-notice.success { border-color: rgba(197, 245, 212, 0.74); color: #f2fff0; box-shadow: 0 0 22px rgba(140, 226, 168, 0.16), 0 8px 24px rgba(0, 0, 0, 0.3); }
+.m3-notice.success::before { color: #d7ffde; }
+.m3-notice.warn { border-color: rgba(239, 195, 150, 0.55); color: #ffe9d3; }
+.m3-notice.warn::before { color: #f3c18f; }
+
+.m3-card-screen {
+  z-index: 80; padding: clamp(16px, 3vw, 42px);
+  background: radial-gradient(ellipse at 50% 35%, rgba(18, 34, 26, 0.94), rgba(2, 6, 5, 0.985) 78%), #020605;
+  -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+}
+.m3-card-deck {
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(250px, 0.75fr); align-items: center;
+  gap: clamp(22px, 4vw, 54px); width: min(1090px, 100%); padding: clamp(20px, 3.4vw, 40px);
+  border: 1px solid rgba(190, 224, 202, 0.25); border-radius: 3px;
+  background: linear-gradient(135deg, rgba(9, 23, 16, 0.94), rgba(3, 11, 8, 0.97));
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.45), 0 0 70px rgba(118, 205, 155, 0.06);
+}
+.m3-card-kicker { grid-column: 1 / -1; font-family: var(--mono); font-size: 9px; letter-spacing: 0.2em; color: #92b39e; margin-bottom: -8px; }
+.m3-card-photo { border: 1px solid rgba(188, 222, 198, 0.32); background: #020807; padding: 7px; }
+.m3-card-photo img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: contain; }
+.m3-card-info h2 { margin: 0 0 4px; font-family: var(--serif); font-weight: 500; font-size: clamp(28px, 3.4vw, 42px); letter-spacing: 0.12em; color: #eef8e9; }
+.m3-card-sub { margin: 0 0 20px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em; color: #f4d995; }
+.m3-card-meta { font-family: var(--mono); font-size: 9.5px; line-height: 1.9; letter-spacing: 0.03em; color: #9bb7a4; white-space: pre-line; }
+.m3-card-rule { height: 1px; margin: 22px 0; background: rgba(185, 221, 198, 0.2); }
+.m3-card-info .rec-button { min-width: 150px; }
+.m3-card-info .rec-button kbd { font-family: var(--mono); font-size: 9px; margin-left: 7px; border: 1px solid currentColor; border-radius: 2px; padding: 0 4px; opacity: 0.65; }
+.m3-card-hint { margin-top: 18px; font-family: var(--cn); font-size: 9.5px; line-height: 1.75; letter-spacing: 0.035em; color: #789281; }
+@media (max-width: 780px) {
+  .m3-card-deck { grid-template-columns: 1fr; gap: 18px; }
+  .m3-card-kicker { grid-column: auto; }
+  .m3-card-meta { margin-bottom: 4px; }
+  .m3-card-rule { margin: 14px 0; }
 }

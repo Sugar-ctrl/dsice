@@ -7,7 +7,7 @@
   <meta name="description" content="LILAC CISTERN · 氯池病栋 — 池核微恐探索。第一人称摄影师误入陌生建筑，寻找传闻中发出耀眼光芒的花。">
   <title>LILAC CISTERN · 氯池病栋</title>
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="walk.css?v=20270101-guide1">
+  <link rel="stylesheet" href="walk.css?v=20270101-m3-10">
   <script type="importmap">
   {
     "imports": {
@@ -29,6 +29,25 @@
     <span class="guide-sep" aria-hidden="true">·</span>
     <span class="guide-seg" data-guide="album"><span class="guide-keys" id="guideAlbumKey">P</span><span class="guide-do">相册</span><span class="guide-check" aria-hidden="true">✓</span></span>
   </div>
+
+  <!-- M3 short-lived objective / clue / flower feedback (never a persistent HUD). -->
+  <div class="m3-notice" id="m3Notice" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- M3 feedback option B: photo confirmation card; shown after the shutter review and freezes the run until dismissed. -->
+  <section class="game-screen m3-card-screen hidden" id="m3CardScreen" role="dialog" aria-modal="true" aria-labelledby="m3CardTitle">
+    <div class="m3-card-deck">
+      <div class="m3-card-kicker">FIRST BLOOM · RECORDED</div>
+      <div class="m3-card-photo"><img id="m3CardImage" alt="刚拍到的纯白发光花"></div>
+      <div class="m3-card-info">
+        <h2 id="m3CardTitle">第一幕完成</h2>
+        <p class="m3-card-sub" id="m3CardSub">已记录 · 发光花</p>
+        <div class="m3-card-meta" id="m3CardMeta"></div>
+        <div class="m3-card-rule"></div>
+        <button class="rec-button primary" id="m3CardCloseBtn" type="button">继续探索 <kbd>Enter</kbd></button>
+        <div class="m3-card-hint">照片确认期间探索时间、移动与相机保持冻结<br>Enter / Esc / 点击「继续探索」关闭</div>
+      </div>
+    </div>
+  </section>
 
   <!-- Camera live-view UI: only visible while the held camera is raised (no normal-game HUD). -->
   <div class="camera-finder" id="cameraFinder" aria-hidden="true">
@@ -93,12 +112,13 @@
       <h1 class="title-name" id="introTitle">LILAC CISTERN</h1>
       <div class="title-cn">氯池病栋</div>
       <div class="title-rule" aria-hidden="true"><i></i></div>
-      <button class="rec-enter-btn" id="enterBtn" type="button">
-        <span class="rec-enter-dot" aria-hidden="true"></span>
-        <span id="enterLabel">开始记录</span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
-      </button>
-    </div>
+<button class="rec-enter-btn" id="enterBtn" type="button">
+<span class="rec-enter-dot" aria-hidden="true"></span>
+<span id="enterLabel">开始记录</span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+</button>
+<label class="title-skip-guide" for="skipGuideChk" title="勾选后新开局不显示底部的移动/相机/相册导引；目标提示、拍照与判定不受影响。可在开始界面随时取消勾选，或在设置→游戏→恢复默认中重置。"><input id="skipGuideChk" type="checkbox"><span>跳过导引</span></label>
+</div>
     <div class="title-foot" aria-hidden="true">
       <span>LILAC CISTERN · CHLORINE WARD</span>
       <span>NO SIGNAL / PLAY LOG</span>
@@ -171,7 +191,7 @@
         <div><span>探索用时</span><b id="summaryTimeInline">00:00</b></div>
         <div><span>照片记录</span><b><span id="summaryPhotos">0</span> 张</b></div>
         <div><span>当前阶段</span><b id="summaryStatus">第一幕未完成</b></div>
-        <div><span>记录目标</span><b>寻找发出光芒的花</b></div>
+        <div><span>记录目标</span><b>寻找两朵发出光芒的花</b></div>
       </div>
       <div class="deck-actions summary-actions">
         <button class="rec-button primary" id="summaryRestartBtn" type="button">重新开始 <span>↻</span></button>
@@ -262,7 +282,24 @@
           </label>
         </div>
       </div>
-      <div class="visual-actions">
+                <div class="visual-group">
+            <div class="visual-group-title">植被画质 / FLORA DETAIL</div>
+            <div class="visual-row settings-choice-row">
+              <span class="visual-label">花模型 <em>默认标准（保守、轻负载，适合一开程序就流畅）：旧程序化模型。极致：Blender 原创高模（莲 3 层重瓣 + 花蕊，铃兰多茎垂铃），PBR 表面与柔和光晕，渲染更重。只改视觉效果，不影响判定。</em></span>
+              <div class="settings-segment" role="group" aria-label="花模型细节">
+                <button type="button" data-flower-detail="ultra">极致</button>
+                <button type="button" data-flower-detail="standard">标准（默认）</button>
+              </div>
+            </div>
+            <div class="visual-row settings-choice-row">
+              <span class="visual-label">草叶模型 <em>默认标准（轻量旧草叶，不增加启动负担）。极致：野生混合草甸——高细分禾草/阔叶草 + 三叶草 + 草穗，PBR 叶面、风场、露珠与高细节实例层；首次切换时构建，渲染更重。环境保持干净，不做枯叶与砖缝生根。只改视觉效果，不影响密度、判定与进度。</em></span>
+              <div class="settings-segment" role="group" aria-label="草叶模型细节">
+                <button type="button" data-grass-detail="extreme">极致</button>
+                <button type="button" data-grass-detail="standard">标准（默认）</button>
+              </div>
+            </div>
+          </div>
+<div class="visual-actions">
         <button class="rec-button" id="visualResetBtn" type="button">恢复默认</button>
         <span class="visual-save-note" id="visualSaveNote">画面设置会保存在本机；探索进度不保存</span>
       </div>
@@ -299,6 +336,16 @@
               <span class="visual-label">垂直视角反转 <em>仅反转 Y 轴，左右不变</em></span>
               <span class="visual-switch-wrap"><input id="gameInvertY" type="checkbox"><i aria-hidden="true"></i><b id="gameInvertYText">OFF</b></span>
             </label>
+          </div>
+          <div class="visual-group">
+            <div class="visual-group-title">反馈 / FEEDBACK</div>
+            <div class="visual-row settings-choice-row">
+              <span class="visual-label">记录一朵发光花时 <em>轻量确认条：快门回放后底部短暂提示，不打断。照片确认卡片：显示刚拍的照片，冻结探索时间直到关闭。每记录一朵生效；两朵都记录后第一幕完成。</em></span>
+              <div class="settings-segment" role="group" aria-label="拍到发光花时的反馈方式">
+                <button type="button" data-flower-feedback="toast">确认条</button>
+                <button type="button" data-flower-feedback="card">照片卡片</button>
+              </div>
+            </div>
           </div>
           <div class="settings-help">举镜时移动 ×0.60、转向灵敏度 ×0.65 的现有减速规则保持不变。动作键位可在「按键」栏修改。</div>
         </div>
@@ -367,6 +414,6 @@
       }, 180000);
     })();
   </script>
-  <script type="module" src="walk.js?v=20270101-guide1"></script>
+  <script type="module" src="walk.js?v=20270101-m3-10"></script>
 </body>
 </html>
