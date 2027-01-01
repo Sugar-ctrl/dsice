@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a100b">
+  <meta name="description" content="LILAC CISTERN · CHLORINE WARD 氯池病栋 · 五机位 360° 互动全景：黄绿浊雾池厅与漫水冷薄荷支廊；程序化水声、切换音与区域回声，无背景音乐。">
+  <title>LILAC CISTERN · CHLORINE WARD — 360° Camera Tour</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#stage">跳到全景查看器</a>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="brand-text">
+          <span class="brand-kicker">DeepSeek Harness · Chlorine Ward · Interactive Tour</span>
+          <h1>LILAC CISTERN <span>氯池病栋</span></h1>
+        </div>
+      </div>
+      <div class="top-meta" aria-label="查看器状态">
+        <span class="pill"><i class="dot" aria-hidden="true"></i>360° LIVE</span>
+        <span class="pill hide-sm">5 CAMERAS</span>
+        <button class="pill sfx-pill" id="btnSfx" type="button" aria-pressed="false" title="音效开启 · 点击或按 M 静音（水声 / 切换机位 / 回声，无背景音乐）">SFX ON</button>
+        <button class="icon-btn" id="btnHideUi" type="button" title="隐藏界面进入纯观看模式 (H)" aria-label="隐藏界面">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3.4-6 9-6 9 6 9 6-3.4 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.6"/><path d="M4 4l16 16"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="stage-column" aria-label="360 度全景摄像机">
+        <div class="stage-frame" id="stageFrame">
+          <div class="stage" id="stage" tabindex="0" role="application" aria-label="丁香蓄水池 360 度全景。拖动鼠标环视，滚轮缩放，数字键 1 至 5 或左右方向键切换摄像机。">
+            <canvas id="gl" aria-label="当前机位的 360 度场景"></canvas>
+            <div class="stage-vignette" aria-hidden="true"></div>
+
+            <div class="stage-top">
+              <div class="cam-readout" aria-live="polite">
+                <span class="cam-index" id="camIndex">01</span>
+                <div class="cam-titles">
+                  <span class="cam-cn" id="camCn">千池之轴</span>
+                  <span class="cam-en" id="camEn">ENDLESS TIDE</span>
+                </div>
+              </div>
+              <div class="hud" aria-hidden="true">
+                <span><b>YAW</b> <span id="hudYaw">+0.0°</span></span>
+                <span><b>PITCH</b> <span id="hudPitch">+0.0°</span></span>
+                <span><b>FOV</b> <span id="hudFov">56.1°</span></span>
+              </div>
+            </div>
+
+            <button class="stage-arrow prev" id="btnPrev" type="button" aria-label="上一个机位（左方向键）" title="上一个机位 · ← / A">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+            </button>
+            <button class="stage-arrow next" id="btnNext" type="button" aria-label="下一个机位（右方向键）" title="下一个机位 · → / D">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+            </button>
+
+            <div class="drag-hint" id="dragHint" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="5"/><path d="M12 6v4"/></svg>
+              <span>拖动环视 <i>·</i> 滚轮缩放 <small>DRAG TO LOOK AROUND</small></span>
+            </div>
+
+            <div class="stage-bottom">
+              <div class="stage-chip" id="stagePos">S 01 · 千池之轴</div>
+              <div class="stage-chip right" id="stageLens">19.0 mm · 水平视角 86.9°</div>
+            </div>
+
+            <div class="loader" id="loader" role="status" aria-live="polite">
+              <div class="loader-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="loader-title">丁香蓄水池 <span>LILAC CISTERN</span></div>
+              <div class="loader-sub" id="loaderText">载入五口 360° 全景 · LOADING CAMERAS</div>
+              <div class="loader-bar"><span id="loaderBar"></span></div>
+            </div>
+
+            <div class="fallback" id="fallback" hidden>
+              <strong>无法启动 WebGL 全景视图</strong>
+              <p id="fallbackText">请通过本地服务器打开本页，并确认浏览器启用了 WebGL。</p>
+              <button type="button" onclick="location.reload()">重新载入</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="under-stage">
+          <div class="tour-controls" role="group" aria-label="巡游控制">
+            <button class="btn" id="btnAuto" type="button" aria-pressed="false" title="自动巡游全部机位 (Space)">
+              <svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7Z"/></svg>
+              <span id="btnAutoLabel">自动巡游</span><kbd>Space</kbd>
+            </button>
+            <button class="btn" id="btnReset" type="button" title="复位当前机位的视角 (R)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4.5h4.5"/></svg>
+              <span>复位视角</span><kbd>R</kbd>
+            </button>
+            <button class="btn" id="btnFull" type="button" title="全屏查看 (F)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+              <span>全屏</span><kbd>F</kbd>
+            </button>
+            <button class="btn btn-icon" id="btnZoomOut" type="button" title="缩小视野 (−)" aria-label="缩小视野">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <button class="btn btn-icon" id="btnZoomIn" type="button" title="放大视野 (+)" aria-label="放大视野">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <span class="tour-status" id="tourStatus">自由查看</span>
+          </div>
+          <p class="controls-line">
+            <kbd>1</kbd>–<kbd>5</kbd> 直选机位
+            <span class="sep">·</span>
+            <kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> 上一台下一台
+            <span class="sep">·</span>
+            <kbd>H</kbd> 隐藏界面
+            <span class="sep">·</span>
+            <kbd>M</kbd> 音效
+          </p>
+        </div>
+      </section>
+
+      <aside class="sidebar" aria-label="机位列表与当前信息">
+        <div class="side-head">
+          <span class="kicker">Camera Set · 机位</span>
+          <span class="count">01 — 05</span>
+        </div>
+        <div class="cam-list" id="camList" role="list">
+          <button class="cam-card active" type="button" data-index="0" aria-label="切换到机位 01，千池之轴，19 毫米" aria-current="true">
+            <span class="thumb"><img src="assets/thumbs/cam01.jpg" alt="" width="480" height="270"><span class="num">01</span></span>
+            <span class="ctext"><span class="cn">千池之轴</span><span class="en">ENDLESS TIDE</span><span class="pos">SOUTH AXIS · HERO</span></span>
+            <span class="clens">19 mm<small>LENS</small></span>
+          </button>
+          <button class="cam-card" type="button" data-index="1" aria-label="切换到机位 02，水镜支廊，18 毫米">
+            <span class="thumb"><img src="assets/thumbs/cam02.jpg" alt="" width="480" height="270"><span class="num">02</span></span>
+            <span class="ctext"><span class="cn">水镜支廊</span><span class="en">STILLWATER LANE</span><span class="pos">WATERLINE · WEST POOL</span></span>
+            <span class="clens">18 mm<small>LENS</small></span>
+          </button>
+          <button class="cam-card" type="button" data-index="2" aria-label="切换到机位 03，瓷砖迷宫，16.5 毫米">
+            <span class="thumb"><img src="assets/thumbs/cam03.jpg" alt="" width="480" height="270"><span class="num">03</span></span>
+            <span class="ctext"><span class="cn">瓷砖迷宫</span><span class="en">TILED LABYRINTH</span><span class="pos">HIGH AXIAL · OVERVIEW</span></span>
+            <span class="clens">16.5 mm<small>LENS</small></span>
+          </button>
+          <button class="cam-card" type="button" data-index="3" aria-label="切换到机位 04，漫水支廊，17.5 毫米">
+            <span class="thumb"><img src="assets/thumbs/cam04.jpg" alt="" width="480" height="270"><span class="num">04</span></span>
+            <span class="ctext"><span class="cn">漫水支廊</span><span class="en">FLOODED GALLERY</span><span class="pos">SUBMERGED GALLERY · 17.5 MM</span></span>
+            <span class="clens">17.5 mm<small>LENS</small></span>
+          </button>
+          <button class="cam-card" type="button" data-index="4" aria-label="切换到机位 05，暗门回望，23 毫米">
+            <span class="thumb"><img src="assets/thumbs/cam05.jpg" alt="" width="480" height="270"><span class="num">05</span></span>
+            <span class="ctext"><span class="cn">暗门回望</span><span class="en">SOUTH PORTAL</span><span class="pos">DARK THRESHOLD · FRAME</span></span>
+            <span class="clens">23 mm<small>LENS</small></span>
+          </button>
+        </div>
+
+        <div class="info-card">
+          <div class="info-kicker">Current View · 当前机位</div>
+          <h2 id="infoCn">千池之轴</h2>
+          <div class="info-en" id="infoEn">Endless Tide</div>
+          <div class="info-tags" id="infoTags">HERO WIDE · SOUTH AXIS · 19.0 MM</div>
+          <p id="infoDesc">南端第一道低拱下，三列近黑静池、灰绿方柱与钢管栏杆向黄绿浊雾尽头退去；褪色的磨砂墙窗与光井逐一亮起。</p>
+          <dl>
+            <div><dt>镜头 LENS</dt><dd id="infoLens">19.0 mm</dd></div>
+            <div><dt>机位 POS</dt><dd id="infoPos">0.28, −22.45, 1.42</dd></div>
+            <div><dt>视野 FOV</dt><dd id="infoFov">86.9° × 56.1°</dd></div>
+          </dl>
+        </div>
+
+        <a class="walk-cta" href="walk/" aria-label="进入氯池病栋自由行走原型 02：实时三维池厅与漫水支廊">
+          <span class="walk-cta-top"><span>NEW · CHLORINE WARD · WALK 02</span><span class="walk-cta-arrow">→</span></span>
+          <span class="walk-cta-title">走进氯池 <small>自由行走 · WASD + 鼠标</small></span>
+          <span class="walk-cta-desc">实时 3D PBR · 黄绿浊雾主厅 + 漫水冷薄荷支廊 / 1080p 60 fps</span>
+        </a>
+
+        <div class="side-foot">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3.4"/></svg>
+          五口 360° 全景 · 由同一场景逐机位渲染 · 本地运行，无需联网
+        </div>
+      </aside>
+    </main>
+
+    <footer class="site-foot">
+      <span>氯池病栋 · LILAC CISTERN · CHLORINE WARD — interactive 360° camera tour</span>
+      <span class="foot-right">Cycles · 4096 × 2048 <span class="sep">/</span> 5 cameras <span class="sep">/</span> procedural SFX · no music</span>
+    </footer>
+  </div>
+
+  <div class="pure-hint" id="pureHint" aria-hidden="true">界面已隐藏 · 按 <kbd>H</kbd> 或 <kbd>Esc</kbd> 恢复</div>
+  <noscript><div class="noscript">这个 360° 机位查看器需要启用 JavaScript。</div></noscript>
+  <script type="module" src="app.js?v=20261227-jitter3"></script>
+</body>
+</html>

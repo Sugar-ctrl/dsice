@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050b09">
+  <meta name="description" content="LILAC CISTERN · 氯池病栋 — 池核微恐探索。第一人称摄影师误入陌生建筑，寻找传闻中发出耀眼光芒的花。">
+  <title>LILAC CISTERN · 氯池病栋</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="walk.css?v=20261231-lookguard1">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three.module.min.js",
+      "three/addons/": "./vendor/"
+    }
+  }
+  </script>
+</head>
+<body data-mode="title">
+  <canvas id="scene" tabindex="-1" aria-label="氯池病栋实时 3D 场景：冷薄荷釉色的池厅与漫水支廊"></canvas>
+  <div class="bodycam-lens" aria-hidden="true"></div>
+
+  <!-- Camera live-view UI: only visible while the held camera is raised (no normal-game HUD). -->
+  <div class="camera-finder" id="cameraFinder" aria-hidden="true">
+    <div class="vf-grid"><i></i><i></i><i></i><i></i></div>
+    <div class="vf-frame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+    <div class="vf-top">
+      <span><b>M</b> STILL</span>
+      <span>1/125&nbsp;&nbsp; F2.8&nbsp;&nbsp; ISO 400</span>
+      <span class="vf-batt"><i></i><i></i><i></i><i></i></span>
+    </div>
+    <div class="vf-center"><i class="vf-af"></i></div>
+    <div class="vf-bottom">
+      <span>RAW+J</span><span>AWB AUTO</span><span>EV 0.0</span><span class="vf-count" id="vfCount">0001</span>
+    </div>
+  </div>
+
+  <!-- Photo album playback: opened with P only while the camera is raised. -->
+  <section class="game-screen album-screen hidden" id="albumScreen" role="dialog" aria-modal="true" aria-labelledby="albumTitle">
+    <div class="screen-scan" aria-hidden="true"></div>
+    <div class="album-deck">
+      <header class="album-head">
+        <div class="album-heading">
+          <div class="title-kicker">LILAC CISTERN · CHLORINE WARD</div>
+          <h2 id="albumTitle">相册 <span>ALBUM</span></h2>
+        </div>
+        <div class="album-head-meta">
+          <span id="albumCountLabel">0 张照片</span>
+          <span id="albumPageLabel">01 / 01</span>
+        </div>
+      </header>
+      <div class="album-stage">
+        <div class="album-grid" id="albumGrid" role="grid" aria-label="本局照片，按拍摄时间从新到旧排列，每页 12 张"></div>
+        <div class="album-empty" id="albumEmpty">
+          <strong>还没有照片</strong>
+          <span>举起相机，按下快门拍下第一张。</span>
+        </div>
+      </div>
+      <footer class="album-foot">
+        <div class="album-focus-info" id="albumFocusInfo" aria-live="polite"></div>
+        <div class="album-actions">
+          <button class="album-btn" id="albumPrevBtn" type="button">‹ 上一页</button>
+          <button class="album-btn" id="albumNextBtn" type="button">下一页 ›</button>
+          <button class="album-btn album-download" id="albumDownloadBtn" type="button">下载照片 ↓</button>
+          <button class="album-btn" id="albumCloseBtn" type="button">返回相机 <kbd id="albumCloseKey">P</kbd></button>
+        </div>
+        <div class="album-hint" id="albumHint">方向键 / WASD 选片 · Q / E 或 PageUp / PageDown 翻页 · Enter 或点击“下载照片”保存到自选文件夹 · P / Esc 返回相机</div>
+      </footer>
+      <div class="album-toast" id="albumToast" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- Title: minimal camcorder/found-footage screen -->
+  <section class="game-screen title-screen" id="intro" aria-labelledby="introTitle">
+    <div class="screen-scan" aria-hidden="true"></div>
+    <div class="title-ribbon" aria-hidden="true">
+      <span class="ribbon-rec"><i></i>REC</span>
+      <span>CHLORINE WARD · RECORDING FILE 001</span>
+      <span>00:00:00:00</span>
+    </div>
+    <div class="title-core">
+      <div class="title-kicker" id="introKicker">FIELD RECORDING / 摄影日志</div>
+      <h1 class="title-name" id="introTitle">LILAC CISTERN</h1>
+      <div class="title-cn">氯池病栋</div>
+      <div class="title-rule" aria-hidden="true"><i></i></div>
+      <button class="rec-enter-btn" id="enterBtn" type="button">
+        <span class="rec-enter-dot" aria-hidden="true"></span>
+        <span id="enterLabel">开始记录</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+    <div class="title-foot" aria-hidden="true">
+      <span>LILAC CISTERN · CHLORINE WARD</span>
+      <span>NO SIGNAL / PLAY LOG</span>
+    </div>
+    <i class="cam-corner tl"></i><i class="cam-corner tr"></i><i class="cam-corner bl"></i><i class="cam-corner br"></i>
+  </section>
+
+  <!-- Pause menu / fake VCR deck -->
+  <section class="game-screen pause-screen hidden" id="pauseScreen" aria-labelledby="pauseTitle">
+    <div class="screen-scan" aria-hidden="true"></div>
+    <div class="deck">
+      <div class="deck-top">
+        <span class="ribbon-rec"><i></i>PAUSED</span>
+        <span>RECORDING FILE 001</span>
+        <span id="pauseTimecode">00:00:00:00</span>
+      </div>
+      <div class="deck-head">
+        <div class="title-kicker">LILAC CISTERN · CHLORINE WARD</div>
+        <h2 id="pauseTitle">暂停</h2>
+        <p class="deck-sub" id="pauseSub">记录暂停 · 画面已冻结</p>
+      </div>
+      <div class="deck-actions">
+        <button class="rec-button primary" id="resumeBtn" type="button">继续记录 <span>▶</span></button>
+        <button class="rec-button" id="restartBtn" type="button">重新开始 <span>↻</span></button>
+        <button class="rec-button" id="titleBtn" type="button">返回标题 <span>■</span></button>
+        <button class="rec-button" id="endBtn" type="button">结束探索 <span>■</span></button>
+      </div>
+      <button class="rec-button visual-entry" id="visualSettingsBtn" type="button">设置 <span>▸</span></button>
+      <div class="deck-settings">
+        <span class="deck-label">声音</span>
+        <button class="audio-toggle" id="audioToggle" type="button" aria-pressed="false" title="音效开启 · 无背景音乐" aria-label="静音所有音效">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h3l4-3v12l-4-3H4z"/><path class="wave" d="M15 8.5c1.8 1.9 1.8 5.1 0 7M18 6c3.4 3.3 3.4 8.7 0 12"/><path class="mute-x" d="M15 9l5 6M20 9l-5 6"/></svg>
+          <span id="audioLabel">SFX ON</span>
+        </button>
+      </div>
+      <details class="diag" id="diagDetails">
+        <summary>诊断 / DIAGNOSTICS</summary>
+        <div class="diag-grid">
+          <span>FPS</span><b id="fpsReadout">--</b>
+          <span>比例</span><b id="scaleReadout">100%</b>
+          <span>缓冲</span><b id="resReadout">—</b>
+          <span>画质</span><b id="qualityReadout">HIGH</b>
+          <span>区域</span><b id="zoneReadout">南端台地 · SOUTH LANDING</b>
+          <span>坐标</span><b id="coordReadout">X +0.28 · Z +22.20</b>
+          <span>朝向</span><b id="headingReadout">N 000°</b>
+          <span>涉水</span><b id="wadeReadout">DRY DECK</b>
+          <span>回声</span><b id="echoReadout">ECHO · 高顶池厅 · HALL</b>
+        </div>
+        <div class="diag-hint">工程快捷键仅在暂停时生效：<b>M</b> 静音 · <b>R</b> 回起点。画质与画面参数在「画面设置」子页。正常游戏内不显示这些读数，也没有任何 HUD。</div>
+      </details>
+      <div class="deck-foot" aria-hidden="true"><span>▮▮ PAUSED</span><span>DO NOT REMOVE TAPE</span><span>001 / 001</span></div>
+    </div>
+  </section>
+
+  <!-- Provisional exploration summary -->
+  <section class="game-screen summary-screen hidden" id="summaryScreen" aria-labelledby="summaryTitle">
+    <div class="screen-scan" aria-hidden="true"></div>
+    <div class="deck summary-deck">
+      <div class="deck-top">
+        <span class="ribbon-rec"><i></i>END OF RECORD</span>
+        <span>RECORDING FILE 001</span>
+        <span id="summaryTime">00:00:00</span>
+      </div>
+      <div class="deck-head">
+        <div class="title-kicker">LILAC CISTERN · CHLORINE WARD</div>
+        <h2 id="summaryTitle">探索记录</h2>
+        <p class="deck-sub">本次记录已封存</p>
+      </div>
+      <div class="summary-grid">
+        <div><span>探索用时</span><b id="summaryTimeInline">00:00</b></div>
+        <div><span>照片记录</span><b><span id="summaryPhotos">0</span> 张</b></div>
+        <div><span>当前阶段</span><b id="summaryStatus">第一幕未完成</b></div>
+        <div><span>记录目标</span><b>寻找发出光芒的花</b></div>
+      </div>
+      <div class="deck-actions summary-actions">
+        <button class="rec-button primary" id="summaryRestartBtn" type="button">重新开始 <span>↻</span></button>
+        <button class="rec-button" id="summaryTitleBtn" type="button">返回标题 <span>■</span></button>
+      </div>
+      <div class="deck-foot" aria-hidden="true"><span>存档未保存 · 刷新回到标题</span><span>END OF TAPE</span></div>
+    </div>
+  </section>
+
+  <!-- Visual settings subpage: opened from the pause deck. Full controls, live preview. -->
+  <!-- Unified settings: 画面 / 游戏 / 按键 tabs. Opened from the pause deck. -->
+  <section class="game-screen visual-screen hidden" id="visualScreen" data-settings-tab="visual" aria-labelledby="visualTitle">
+    <div class="visual-preview" aria-hidden="true">
+      <span class="visual-preview-tag">LIVE PREVIEW / PAUSED</span>
+      <span class="visual-preview-rule"></span>
+      <span class="visual-preview-hint">左侧为当前镜头实时预览<br>松开滑杆后生效</span>
+    </div>
+    <div class="deck visual-deck settings-deck">
+      <div class="deck-top">
+        <span>SETTINGS</span>
+        <span>LILAC CISTERN · 001</span>
+        <span id="visualStatus">SETTINGS SAVED</span>
+      </div>
+      <button class="visual-back" id="visualBackBtn" type="button"><span>←</span> 返回暂停</button>
+      <div class="deck-head visual-head settings-head">
+        <div class="title-kicker">LILAC CISTERN · CHLORINE WARD</div>
+        <h2 id="visualTitle">设置</h2>
+        <p class="deck-sub">画面 · 交互 · 键位 — 保存在本机 · 探索进度不保存</p>
+      </div>
+      <div class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button class="settings-tab active" id="settingsTabVisual" data-settings-tab="visual" role="tab" aria-selected="true" aria-controls="settingsPanelVisual" type="button">画面 <span>VISUAL</span></button>
+        <button class="settings-tab" id="settingsTabGame" data-settings-tab="game" role="tab" aria-selected="false" aria-controls="settingsPanelGame" tabindex="-1" type="button">游戏 <span>GAME</span></button>
+        <button class="settings-tab" id="settingsTabKeys" data-settings-tab="keys" role="tab" aria-selected="false" aria-controls="settingsPanelKeys" tabindex="-1" type="button">按键 <span>KEYS</span></button>
+      </div>
+      <div class="settings-panel" id="settingsPanelVisual" data-settings-panel="visual" role="tabpanel" aria-labelledby="settingsTabVisual">
+      <div class="visual-scroll" id="visualScroll">
+        <div class="visual-group">
+          <div class="visual-group-title">质量 / QUALITY</div>
+          <div class="visual-row">
+            <span class="visual-label">画质档位</span>
+            <div class="quality-switch" role="group" aria-label="实时画质档位">
+              <button type="button" data-q="high" title="9 盏主厅 + 4 盏支廊点光 / 0.5 平面反射 / 动态分辨率">HIGH</button>
+              <button type="button" data-q="balanced" title="5 盏主厅 + 2 盏支廊点光 / 0.35 平面反射 / 动态分辨率">BALANCED</button>
+              <button type="button" data-q="perf" title="无点光 / 0.2 平面反射 / 较低基础分辨率">PERF</button>
+            </div>
+          </div>
+          <label class="visual-row visual-switch-row" for="visualAdapt">
+            <span class="visual-label">动态分辨率 <em>帧率不足时自动降低内部分辨率</em></span>
+            <span class="visual-switch-wrap"><input id="visualAdapt" type="checkbox" checked><i aria-hidden="true"></i><b id="visualAdaptText">ON</b></span>
+          </label>
+        </div>
+        <div class="visual-group">
+          <div class="visual-group-title">镜头 / LENS</div>
+          <label class="visual-slider" for="blurRange">
+            <span class="visual-slider-head"><span>动态模糊强度</span><output id="blurOut" for="blurRange">0.22</output></span>
+            <input id="blurRange" data-key="blur" type="range" min="0" max="0.55" step="0.01" value="0.22">
+          </label>
+          <label class="visual-slider" for="distortRange">
+            <span class="visual-slider-head"><span>桶形畸变</span><output id="distortOut" for="distortRange">0.085</output></span>
+            <input id="distortRange" data-key="distort" type="range" min="0" max="0.17" step="0.005" value="0.085">
+          </label>
+          <label class="visual-slider" for="chromaRange">
+            <span class="visual-slider-head"><span>边缘色散</span><output id="chromaOut" for="chromaRange">0.0018</output></span>
+            <input id="chromaRange" data-key="chroma" type="range" min="0" max="0.0036" step="0.0001" value="0.0018">
+          </label>
+          <label class="visual-slider" for="vignetteRange">
+            <span class="visual-slider-head"><span>暗角强度</span><output id="vignetteOut" for="vignetteRange">0.30</output></span>
+            <input id="vignetteRange" data-key="vignette" type="range" min="0" max="0.60" step="0.01" value="0.30">
+          </label>
+          <label class="visual-slider" for="grainRange">
+            <span class="visual-slider-head"><span>胶片颗粒</span><output id="grainOut" for="grainRange">0.012</output></span>
+            <input id="grainRange" data-key="grain" type="range" min="0" max="0.036" step="0.001" value="0.012">
+          </label>
+          <label class="visual-slider" for="exposureRange">
+            <span class="visual-slider-head"><span>曝光</span><output id="exposureOut" for="exposureRange">0.94</output></span>
+            <input id="exposureRange" data-key="exposure" type="range" min="0.70" max="1.20" step="0.01" value="0.94">
+          </label>
+        </div>
+        <div class="visual-group">
+          <div class="visual-group-title">视野与手持 / CAMERA &amp; BODY</div>
+          <label class="visual-slider" for="fovRange">
+            <span class="visual-slider-head"><span>视野 FOV</span><output id="fovOut" for="fovRange">64°</output></span>
+            <input id="fovRange" data-key="fov" type="range" min="50" max="85" step="1" value="64">
+          </label>
+          <label class="visual-slider" for="shakeRange">
+            <span class="visual-slider-head"><span>手持镜头晃动 <em>呼吸 / 步伐 / 侧倾</em></span><output id="shakeOut" for="shakeRange">100%</output></span>
+            <input id="shakeRange" data-key="shake" type="range" min="0" max="1.5" step="0.05" value="1">
+          </label>
+        </div>
+      </div>
+      <div class="visual-actions">
+        <button class="rec-button" id="visualResetBtn" type="button">恢复默认</button>
+        <span class="visual-save-note" id="visualSaveNote">画面设置会保存在本机；探索进度不保存</span>
+      </div>
+      </div>
+      <div class="settings-panel" id="settingsPanelGame" data-settings-panel="game" role="tabpanel" aria-labelledby="settingsTabGame" hidden>
+        <div class="settings-scroll">
+          <div class="visual-group">
+            <div class="visual-group-title">相机 / CAMERA</div>
+            <div class="visual-row settings-choice-row">
+              <span class="visual-label">举镜模式 <em>按住：按住举镜键时举起，松开即放下。切换：按一下举起，再按一下放下；按下切换模式拍完一张后保持举镜。</em></span>
+              <div class="settings-segment" role="group" aria-label="举镜模式">
+                <button type="button" data-raise-mode="hold">按住</button>
+                <button type="button" data-raise-mode="toggle">按下切换</button>
+              </div>
+            </div>
+          </div>
+          <div class="visual-group">
+            <div class="visual-group-title">移动 / MOVEMENT</div>
+            <div class="visual-row settings-choice-row">
+              <span class="visual-label">奔跑方式 <em>按住：按住奔跑键时快走，松开恢复。切换：按一下进入快走，再按一下恢复；快走状态不会因停下而自动取消。</em></span>
+              <div class="settings-segment" role="group" aria-label="奔跑方式">
+                <button type="button" data-sprint-mode="hold">按住</button>
+                <button type="button" data-sprint-mode="toggle">按下切换</button>
+              </div>
+            </div>
+          </div>
+          <div class="visual-group">
+            <div class="visual-group-title">视角 / LOOK</div>
+            <label class="visual-slider" for="gameSensRange">
+              <span class="visual-slider-head"><span>鼠标灵敏度 <em>指针锁与拖动环顾共用</em></span><output id="gameSensOut" for="gameSensRange">1.00×</output></span>
+              <input id="gameSensRange" type="range" min="0.25" max="2" step="0.05" value="1">
+            </label>
+            <label class="visual-row visual-switch-row" for="gameInvertY">
+              <span class="visual-label">垂直视角反转 <em>仅反转 Y 轴，左右不变</em></span>
+              <span class="visual-switch-wrap"><input id="gameInvertY" type="checkbox"><i aria-hidden="true"></i><b id="gameInvertYText">OFF</b></span>
+            </label>
+          </div>
+          <div class="settings-help">举镜时移动 ×0.60、转向灵敏度 ×0.65 的现有减速规则保持不变。动作键位可在「按键」栏修改。</div>
+        </div>
+        <div class="visual-actions">
+          <button class="rec-button" id="gameResetBtn" type="button">恢复默认</button>
+          <span class="visual-save-note" id="gameSaveNote">游戏设置会保存在本机；探索进度不保存</span>
+        </div>
+      </div>
+      <div class="settings-panel" id="settingsPanelKeys" data-settings-panel="keys" role="tabpanel" aria-labelledby="settingsTabKeys" hidden>
+        <div class="settings-scroll">
+          <div class="settings-keys-head">
+            <div class="visual-group-title">键位 / KEY BINDINGS</div>
+            <span class="settings-keys-count" id="keyBindCount">9 个动作</span>
+          </div>
+          <div class="key-bind-list" id="keyBindList"></div>
+          <div class="settings-help">点击右侧键位后，按下新的键盘键或鼠标左 / 中 / 右键；Esc 取消本次设置。Esc 固定为暂停 / 返回，不能绑定。与其他动作冲突时不会改键并会提示；请先修改占用该键的动作。</div>
+          <div class="key-bind-message" id="keyBindMessage" role="status" aria-live="polite"></div>
+        </div>
+        <div class="visual-actions">
+          <button class="rec-button" id="keyResetBtn" type="button">恢复默认键位</button>
+          <span class="visual-save-note" id="keySaveNote">键位会保存在本机 · 界面与相册导航键保持固定</span>
+        </div>
+      </div>
+      <div class="deck-foot" aria-hidden="true"><span>SETTINGS / LOCAL ONLY</span><span>画面松手生效 · 游戏与键位即时生效</span></div>
+    </div>
+  </section>
+
+  <div class="loader" id="loader" role="status" aria-live="polite">
+    <div class="loader-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="loader-title">氯池病栋 <span>CHLORINE WARD · LOADING</span></div>
+    <div class="loader-sub" id="loaderText">编译实时材质 · 预计算环境光</div>
+    <div class="loader-bar"><span id="loaderBar"></span></div>
+  </div>
+
+  <div class="error-panel" id="errorPanel" hidden>
+    <strong>无法启动实时记录</strong>
+    <p id="errorText">请确认通过本地 HTTP 服务器打开本页，并使用支持 WebGL2 的桌面浏览器。</p>
+    <button type="button" onclick="location.reload()">重新载入</button>
+  </div>
+
+  <noscript><div class="noscript">这个实时 3D 场景需要 JavaScript 与 WebGL。</div></noscript>
+  <script>
+    // Classic (non-module) boot guard: a failed module import never executes walk.js's
+    // own try/catch, which used to leave the loader stuck forever. Surface the error here.
+    (function () {
+      var root = document.documentElement;
+      function stuck(msg) {
+        if (root.dataset.walkReady) return;
+        var ep = document.getElementById('errorPanel'), et = document.getElementById('errorText'), lt = document.getElementById('loaderText');
+        if (lt) lt.textContent = '加载失败 · ' + msg;
+        if (ep) ep.hidden = false;
+        if (et) et.textContent = '脚本未能启动：' + msg + '。请先按 Ctrl+F5 强制刷新；仍失败请把 F12 Console 第一条红色错误发给我。';
+      }
+      window.addEventListener('error', function (e) {
+        if (root.dataset.walkReady) return;
+        if (e.target && e.target.tagName === 'SCRIPT') { stuck('模块加载失败 ' + (e.target.src || '')); return; }
+        if (e.message) stuck(e.message + (e.filename ? ' @ ' + String(e.filename).split('/').pop() : ''));
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        if (!root.dataset.walkReady) stuck('Promise: ' + ((e.reason && e.reason.message) || e.reason || 'unknown'));
+      });
+      setTimeout(function () {
+        if (root.dataset.walkReady) return;
+        var lt = document.getElementById('loaderText');
+        stuck('45 s 仍未就绪（当前：' + (lt ? lt.textContent : '未知') + '）');
+      }, 45000);
+    })();
+  </script>
+  <script type="module" src="walk.js?v=20261231-lookguard1"></script>
+</body>
+</html>
