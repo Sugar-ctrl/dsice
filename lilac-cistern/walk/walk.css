@@ -876,3 +876,46 @@ body.hide-ui .hud-top, body.hide-ui .hud-bottom { opacity: 0; visibility: hidden
   .key-bind-desc { display: none; }
   .key-bind-btn { min-width: 122px; }
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PER-RUN PLAYER GUIDE — one bottom line: move / camera / album.
+   Appears only while playing (also while the camera is raised), hidden behind
+   album/pause/settings/summary. Three segments dim + tick when done; the whole
+   line fades out after actual movement + a photo + opening the album.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.play-guide {
+  position: fixed; z-index: 40; left: 50%; bottom: clamp(18px, 3.6vh, 34px);
+  display: flex; align-items: center; gap: clamp(8px, 1vw, 13px); max-width: calc(100vw - 24px);
+  padding: 9px 16px 9px 18px; border: 1px solid rgba(181, 230, 205, 0.62); border-radius: 3px;
+  background: linear-gradient(90deg, rgba(3, 15, 10, 0.95), rgba(7, 24, 17, 0.91));
+  box-shadow: 0 0 0 1px rgba(2, 8, 6, 0.58), 0 8px 26px rgba(0, 0, 0, 0.34), 0 0 26px rgba(128, 221, 181, 0.10);
+  color: #eaf6e9; font-family: var(--cn); font-size: 12.5px; line-height: 1.35; letter-spacing: 0.045em;
+  white-space: nowrap; pointer-events: none; user-select: none;
+  opacity: 0; visibility: hidden; transform: translate(-50%, 7px);
+  transition: opacity 0.5s ease, transform 0.5s ease, visibility 0s linear 0.5s;
+}
+.play-guide.visible {
+  opacity: 1; visibility: visible; transform: translate(-50%, 0);
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0s;
+}
+.play-guide .guide-seg { display: inline-flex; align-items: baseline; gap: 5px; transition: opacity 0.38s ease, color 0.38s ease; }
+.play-guide .guide-seg.done { opacity: 0.43; }
+.play-guide .guide-keys {
+  display: inline-block; padding: 1px 6px 2px; border: 1px solid rgba(174, 237, 202, 0.48); border-radius: 2px;
+  background: rgba(76, 150, 113, 0.24); color: #d5ffe0; font-family: var(--mono); font-size: 10.5px;
+  line-height: 1.45; letter-spacing: 0.03em; font-weight: 600;
+  transition: color 0.38s ease, border-color 0.38s ease, background 0.38s ease;
+}
+.play-guide .guide-do { color: #e8f5e7; }
+.play-guide .guide-seg.done .guide-keys { border-color: rgba(174, 237, 202, 0.22); background: transparent; color: #9db8a6; }
+.play-guide .guide-seg.done .guide-do { color: #a5bcab; }
+.play-guide .guide-sep { color: rgba(173, 210, 188, 0.48); }
+.play-guide .guide-microsep { margin: 0 2px; color: rgba(173, 210, 188, 0.42); }
+.play-guide .guide-check { display: inline-block; width: 12px; margin-left: 2px; text-align: center; color: #bdf3d3; font-family: var(--mono); font-size: 12px; font-weight: 700; opacity: 0; transition: opacity 0.3s ease; }
+.play-guide .guide-seg.done .guide-check { opacity: 1; }
+@media (max-width: 720px) {
+  .play-guide { gap: 6px; padding: 7px 10px; font-size: 10.5px; }
+  .play-guide .guide-keys { font-size: 9px; padding: 1px 4px; }
+  .play-guide .guide-microsep { display: none; }
+}

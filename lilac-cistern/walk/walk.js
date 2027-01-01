@@ -64,6 +64,9 @@ const perf = {
   stats: { calls: 0, triangles: 0 }, firstFrameAt: 0,
 };
 const run = { active: false, startedAt: 0, elapsedMs: 0, endedAt: 0, photoCount: 0 };
+// Per-run first-time guide state (not persisted; every new run shows again).
+const guideState = { moved: false, camera: false, album: false, complete: false, distance: 0 };
+const GUIDE_MOVE_DISTANCE = 0.5;
 
 // ── fixed architectural coordinates (three.js: x = Blender x, y = Blender z, z = -Blender y)
 const PIER_X = [-10.23, -5.55, -3.14, 3.14, 5.55, 10.23];
@@ -126,6 +129,11 @@ const albumCloseKey = $('#albumCloseKey'), albumHint = $('#albumHint');
 const cameraFinder = $('#cameraFinder');
 const vfCount = $('#vfCount');
 const bodycamLens = document.querySelector('.bodycam-lens');
+const playGuide = $('#playGuide');
+const guideSegEls = {};
+if (playGuide) for (const el of playGuide.querySelectorAll('.guide-seg')) guideSegEls[el.dataset.guide] = el;
+const guideMoveKeys = $('#guideMoveKeys'), guideCameraKey = $('#guideCameraKey'), guideCameraVerb = $('#guideCameraVerb');
+const guideShutterKey = $('#guideShutterKey'), guideAlbumKey = $('#guideAlbumKey');
 const albumScreen = $('#albumScreen'), albumGrid = $('#albumGrid'), albumEmpty = $('#albumEmpty');
 const albumCountLabel = $('#albumCountLabel'), albumPageLabel = $('#albumPageLabel');
 const albumFocusInfo = $('#albumFocusInfo'), albumPrevBtn = $('#albumPrevBtn'), albumNextBtn = $('#albumNextBtn');
@@ -1586,6 +1594,7 @@ function captureCameraPhoto(now) {
   camState.photos.push(photo);
   camState.lastPhoto = photo;
   run.photoCount = camState.photos.length;
+  guideMark('camera');
   // Start the 150 ms blackout NOW, after the synchronous pixels readback: on a
   // slow capture frame, the frame timestamp would already be >150 ms old and
   // the player would miss most/all of the shutter blackout.
@@ -1767,6 +1776,8 @@ function openAlbum() {
   albumState.open = true;
   albumState.page = 0;
   albumState.focus = 0;
+  guideMark('album');
+  syncGuideUI();
   clearKeys();
   if (drag.id !== null) {
     try { canvas.releasePointerCapture(drag.id); } catch (err) { /* */ }
@@ -1794,6 +1805,7 @@ function closeAlbum(restore = true) {
     if (state.lockEnabled && albumState.hadLock) requestLock();
   }
   albumState.hadLock = false;
+  syncGuideUI();
   audio.ui('tick');
 }
 
@@ -2093,6 +2105,7 @@ function syncGameUI() {
   if (gameSensOut) gameSensOut.textContent = gameplayCfg.sensitivity.toFixed(2) + '×';
   if (gameInvertY) gameInvertY.checked = !!gameplayCfg.invertY;
   if (gameInvertYText) gameInvertYText.textContent = gameplayCfg.invertY ? 'ON' : 'OFF';
+  syncGuideUI();
 }
 function syncBindingUI() {
   if (!keyBindList) return;
@@ -2113,6 +2126,40 @@ function syncBindingUI() {
   if (keyBindCount) keyBindCount.textContent = `${ACTION_DEFS.length} 个动作`;
   if (albumCloseKey) albumCloseKey.textContent = keyLabelForCode(bindings.album);
   if (albumHint) albumHint.textContent = `方向键 / WASD 选片 · Q / E 或 PageUp / PageDown 翻页 · Enter 或点击“下载照片”保存到自选文件夹 · ${keyLabelForCode(bindings.album)} / Esc 返回相机`;
+  syncGuideUI();
+}
+function syncGuideText() {
+  if (!playGuide) return;
+  if (guideMoveKeys) guideMoveKeys.textContent = ['forward', 'left', 'back', 'right'].map((id) => keyLabelForCode(bindings[id])).join(' ');
+  if (guideCameraKey) guideCameraKey.textContent = keyLabelForCode(bindings.camera);
+  if (guideCameraVerb) guideCameraVerb.textContent = gameplayCfg.raiseMode === 'toggle' ? '按一下举镜' : '按住举镜';
+  if (guideShutterKey) guideShutterKey.textContent = keyLabelForCode(bindings.shutter);
+  if (guideAlbumKey) guideAlbumKey.textContent = keyLabelForCode(bindings.album);
+  const done = { move: !!guideState.moved, camera: !!guideState.camera, album: !!guideState.album };
+  for (const key of Object.keys(guideSegEls)) guideSegEls[key].classList.toggle('done', !!done[key]);
+}
+function syncGuideUI() {
+  if (!playGuide) return;
+  syncGuideText();
+  const show = state.mode === 'playing' && run.active && !albumState.open && !guideState.complete;
+  playGuide.classList.toggle('visible', show);
+  playGuide.setAttribute('aria-hidden', show ? 'false' : 'true');
+  playGuide.dataset.done = String((guideState.moved ? 1 : 0) + (guideState.camera ? 1 : 0) + (guideState.album ? 1 : 0));
+}
+function resetGuideForRun() {
+  guideState.moved = false; guideState.camera = false; guideState.album = false; guideState.complete = false; guideState.distance = 0;
+  syncGuideUI();
+}
+function guideMark(kind) {
+  if (!run.active || guideState.complete) return;
+  let changed = false;
+  if (kind === 'move' && !guideState.moved) { guideState.moved = true; changed = true; }
+  else if (kind === 'camera' && !guideState.camera) { guideState.camera = true; changed = true; }
+  else if (kind === 'album' && !guideState.album) { guideState.album = true; changed = true; }
+  if (!changed) return;
+  // User questionnaire: all three -> ticked, then the whole line fades out.
+  if (guideState.moved && guideState.camera && guideState.album) guideState.complete = true;
+  syncGuideUI();
 }
 function startKeyCapture(actionId) {
   if (!actionById[actionId]) return;
@@ -2522,6 +2569,7 @@ function beginRunStats() {
   run.endedAt = 0;
   run.photoCount = 0;
   resetCameraProp(true);
+  resetGuideForRun();
 }
 
 // New run from the title button / restart: fresh position, camera, audio and timer.
@@ -2541,6 +2589,7 @@ function enterWalk() {
   setBodyModeUi('playing');
   hideAllScreens();
   clearKeys();
+  syncGuideUI();
   state.startedAt = performance.now();
   perf.ema = 16.7; perf.adjustAt = state.startedAt + 2500;
   audio.resetMotion();
@@ -2560,6 +2609,7 @@ function resumeWithoutRequest() {
   if (state.mode !== 'paused') return;
   setBodyModeUi('playing');
   hideAllScreens();
+  syncGuideUI();
   audio.setPlaying(true);
 }
 function showPaused() {
@@ -2574,6 +2624,7 @@ function showPaused() {
   pauseScreen.classList.remove('hidden');
   if (diagDetails) diagDetails.open = false;
   if (pauseTimecode) pauseTimecode.textContent = formatTimecode(run.elapsedMs);
+  syncGuideUI();
 }
 
 function resumePlay() {
@@ -2581,6 +2632,7 @@ function resumePlay() {
   setBodyModeUi('playing');
   hideAllScreens();
   clearKeys();
+  syncGuideUI();
   audio.setPlaying(true);
   if (state.lockEnabled) requestLock();
 }
@@ -2605,6 +2657,7 @@ function endExploration() {
   audio.setPlaying(false);
   audio.resetMotion();
   hideAllScreens();
+  syncGuideUI();
   summaryScreen.classList.remove('hidden');
   audio.ui('pause');
 }
@@ -2620,6 +2673,7 @@ function returnToTitle() {
   run.active = false; run.elapsedMs = 0; run.endedAt = 0; run.photoCount = 0;
   resetCameraProp(true);
   hideAllScreens();
+  syncGuideUI();
   intro.classList.remove('hidden');
   resetPlayer();
   audio.ui('tick');
@@ -2667,6 +2721,10 @@ function updatePlayer(dt) {
   let blocked = false;
   if (Math.abs(player.vx) + Math.abs(player.vz) > 0.0005) blocked = moveWithCollisions(player.vx * dt, player.vz * dt);
   const moved = Math.hypot(player.x - oldX, player.z - oldZ);
+  if (run.active && !guideState.moved) {
+    guideState.distance += moved;
+    if (guideState.distance >= GUIDE_MOVE_DISTANCE) guideMark('move');
+  }
   const actualSpeed = moved / Math.max(dt, 0.001);
   player.actualSpeed = actualSpeed;
   const ground = groundHeightAt(player.x, player.z);
@@ -2851,6 +2909,7 @@ function getState() {
     adaptOn: state.adaptOn, sanity: state.sanity, visual: { ...visualCfg, quality: state.quality, adapt: !!state.adaptOn }, pointerLocked: state.pointerLocked, everLocked: state.everLocked,
     controls: { raiseMode: gameplayCfg.raiseMode, sprintMode: gameplayCfg.sprintMode, sensitivity: gameplayCfg.sensitivity, invertY: !!gameplayCfg.invertY, runToggled: !!gameplayInputState.runToggled, bindings: { ...bindings } },
     settings: { tab: settingsTab, capturing: keyCapture ? keyCapture.actionId : null },
+    guide: { visible: !!(playGuide && playGuide.classList.contains('visible')), moved: !!guideState.moved, camera: !!guideState.camera, album: !!guideState.album, complete: !!guideState.complete, distance: +guideState.distance.toFixed(2) },
     album: getAlbumState(),
     camera: camState.ready ? {
       ready: true, progress: +camState.progress.toFixed(3), raised: camState.wantRaised, reviewing: performance.now() < camState.reviewUntil,

@@ -7,7 +7,7 @@
   <meta name="description" content="LILAC CISTERN · 氯池病栋 — 池核微恐探索。第一人称摄影师误入陌生建筑，寻找传闻中发出耀眼光芒的花。">
   <title>LILAC CISTERN · 氯池病栋</title>
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="walk.css?v=20270101-bootwatch1">
+  <link rel="stylesheet" href="walk.css?v=20270101-guide1">
   <script type="importmap">
   {
     "imports": {
@@ -20,6 +20,15 @@
 <body data-mode="title">
   <canvas id="scene" tabindex="-1" aria-label="氯池病栋实时 3D 场景：冷薄荷釉色的池厅与漫水支廊"></canvas>
   <div class="bodycam-lens" aria-hidden="true"></div>
+
+  <!-- Per-run onboarding: one bottom line; hides after actual movement + photo + album open. -->
+  <div class="play-guide" id="playGuide" role="status" aria-live="polite" aria-atomic="true" aria-hidden="true">
+    <span class="guide-seg" data-guide="move"><span class="guide-keys" id="guideMoveKeys">W A S D</span><span class="guide-do">移动</span><span class="guide-check" aria-hidden="true">✓</span></span>
+    <span class="guide-sep" aria-hidden="true">·</span>
+    <span class="guide-seg" data-guide="camera"><span class="guide-keys" id="guideCameraKey">鼠标右键</span><span class="guide-do" id="guideCameraVerb">按住举镜</span><span class="guide-microsep" aria-hidden="true">·</span><span class="guide-keys" id="guideShutterKey">鼠标左键</span><span class="guide-do">快门</span><span class="guide-check" aria-hidden="true">✓</span></span>
+    <span class="guide-sep" aria-hidden="true">·</span>
+    <span class="guide-seg" data-guide="album"><span class="guide-keys" id="guideAlbumKey">P</span><span class="guide-do">相册</span><span class="guide-check" aria-hidden="true">✓</span></span>
+  </div>
 
   <!-- Camera live-view UI: only visible while the held camera is raised (no normal-game HUD). -->
   <div class="camera-finder" id="cameraFinder" aria-hidden="true">
@@ -358,6 +367,6 @@
       }, 180000);
     })();
   </script>
-  <script type="module" src="walk.js?v=20270101-bootwatch1"></script>
+  <script type="module" src="walk.js?v=20270101-guide1"></script>
 </body>
 </html>
