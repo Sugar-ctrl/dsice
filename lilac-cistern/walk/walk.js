@@ -3063,6 +3063,9 @@ async function boot() {
     setLoader(100, '池厅已就绪 · READY');
     document.documentElement.dataset.walkReady = '1';
     window.__LILAC_WALK_READY__ = true;
+    // Slow network can trip the pre-module boot watchdog after 180 s; a late
+    // successful boot must remove that stale error overlay (user report 2027-01-01).
+    if (errorPanel) errorPanel.hidden = true;
     setTimeout(() => { loader.classList.add('done'); }, 260);
     setTimeout(() => { loader.style.display = 'none'; }, 1300);
     console.info('[WALK] ready', { gpu: state.gpu, tri: perf.stats.triangles, calls: perf.stats.calls });

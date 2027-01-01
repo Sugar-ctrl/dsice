@@ -7,7 +7,7 @@
   <meta name="description" content="LILAC CISTERN · 氯池病栋 — 池核微恐探索。第一人称摄影师误入陌生建筑，寻找传闻中发出耀眼光芒的花。">
   <title>LILAC CISTERN · 氯池病栋</title>
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="walk.css?v=20261231-lookguard1">
+  <link rel="stylesheet" href="walk.css?v=20270101-bootwatch1">
   <script type="importmap">
   {
     "imports": {
@@ -341,7 +341,7 @@
         var ep = document.getElementById('errorPanel'), et = document.getElementById('errorText'), lt = document.getElementById('loaderText');
         if (lt) lt.textContent = '加载失败 · ' + msg;
         if (ep) ep.hidden = false;
-        if (et) et.textContent = '脚本未能启动：' + msg + '。请先按 Ctrl+F5 强制刷新；仍失败请把 F12 Console 第一条红色错误发给我。';
+        if (et) et.textContent = '实时场景尚未就绪：' + msg + '。若仍在加载请稍候；长时间没有变化再按 Ctrl+F5 强制刷新。仍失败请把 F12 Console 第一条红色错误发给我。';
       }
       window.addEventListener('error', function (e) {
         if (root.dataset.walkReady) return;
@@ -354,10 +354,10 @@
       setTimeout(function () {
         if (root.dataset.walkReady) return;
         var lt = document.getElementById('loaderText');
-        stuck('45 s 仍未就绪（当前：' + (lt ? lt.textContent : '未知') + '）');
-      }, 45000);
+        stuck('180 s 仍未就绪（当前：' + (lt ? lt.textContent : '未知') + '）');
+      }, 180000);
     })();
   </script>
-  <script type="module" src="walk.js?v=20261231-lookguard1"></script>
+  <script type="module" src="walk.js?v=20270101-bootwatch1"></script>
 </body>
 </html>
