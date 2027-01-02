@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createAudioEngine } from './audio.js?v=20270102-m4-06';
+import { createAudioEngine } from './audio.js?v=20270102-m4-07';
 
 const $ = (s) => document.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -2378,6 +2378,19 @@ function setupWadingGeometry() {
 // reflecting boundary (Neumann ∂h/∂n = 0), which is what makes a paddle wave
 // bounce back. The water shader samples the gradient field instead of the old
 // analytic, non-reflecting ripple rings while EXTREME is active.
+function syncWaveTextureData(S, all = false) {
+  if (!waveTex || !S) return;
+  if (S.useHalf) {
+    const cur = S.cur, half = S.half;
+    if (all) half.fill(0);
+    const ai = S.activeIdx;
+    for (let k = 0; k < ai.length; k++) { const i = ai[k]; half[i] = THREE.DataUtils.toHalfFloat(cur[i]); }
+    waveTex.image.data = half;
+  } else {
+    waveTex.image.data = S.cur;
+  }
+  waveTex.needsUpdate = true;
+}
 function setupWaveSimulation() {
   const x0 = -10.35, x1 = 10.35, z0 = -52.20, z1 = 20.65, dx = 0.1;
   const w = Math.round((x1 - x0) / dx) + 1, h = Math.round((z1 - z0) / dx) + 1;
@@ -2399,13 +2412,24 @@ function setupWaveSimulation() {
       const idx = j * w + i; active[idx] = 1; activeIdx.push(idx);
     }
   }
-  waveTex = new THREE.DataTexture(cur, w, h, THREE.RedFormat, THREE.FloatType);
   const linearFloat = renderer.extensions.has('OES_texture_float_linear');
-  waveTex.minFilter = waveTex.magFilter = linearFloat ? THREE.LinearFilter : THREE.NearestFilter;
+  // Many mobile GPUs expose WebGL2 but not OES_texture_float_linear. R32F then had to
+  // fall back to NearestFilter, turning the simulated height field into square blocks.
+  // R16F is filterable in WebGL2 core, so use a half-float copy for those devices.
+  // ?wave=half forces the fallback for QA on a desktop GPU.
+  const waveMode = new URLSearchParams(location.search).get('wave');
+  const forceNearest = waveMode === 'nearest' && linearFloat; // QA-only reproduction of the old mobile fallback
+  const useHalf = !linearFloat || waveMode === 'half';
+  const waveHalf = useHalf ? new Uint16Array(n) : null;
+  waveTex = useHalf
+    ? new THREE.DataTexture(waveHalf, w, h, THREE.RedFormat, THREE.HalfFloatType)
+    : new THREE.DataTexture(cur, w, h, THREE.RedFormat, THREE.FloatType);
+  waveTex.minFilter = waveTex.magFilter = ((useHalf || linearFloat) && !forceNearest) ? THREE.LinearFilter : THREE.NearestFilter;
   waveTex.wrapS = waveTex.wrapT = THREE.ClampToEdgeWrapping;
-  waveTex.generateMipmaps = false; waveTex.needsUpdate = true;
-  waveSim = { x0, z0, dx, w, h, active, cur, prev, next, activeIdx, obstacleCells, linearFloat,
+  waveTex.generateMipmaps = false;
+  waveSim = { x0, z0, dx, w, h, active, cur, prev, next, activeIdx, obstacleCells, linearFloat, useHalf, forceNearest, half: waveHalf,
     stats: { impulses: 0, steps: 0, energy: 0, maxAbs: 0, wallContacts: 0, lastImpulse: null } };
+  syncWaveTextureData(waveSim, true);
   if (waterMats) for (const mat of waterMats) {
     mat.uniforms.tWave.value = waveTex;
     mat.uniforms.uWaveOrigin.value.set(x0, z0);
@@ -2419,7 +2443,7 @@ function resetWaveSimulation() {
   waveSim.cur.fill(0); waveSim.prev.fill(0); waveSim.next.fill(0);
   waveSim.stats = { impulses: 0, steps: 0, energy: 0, maxAbs: 0, wallContacts: 0, lastImpulse: null };
   waveClock = 0; waveAccumulator = 0;
-  if (waveTex) { waveTex.image.data = waveSim.cur; waveTex.needsUpdate = true; }
+  if (waveTex) syncWaveTextureData(waveSim, true);
 }
 function applyWaveTierUniforms() {
   if (!waterMat) return;
@@ -2473,7 +2497,7 @@ function waveStep() {
     if (wall && Math.abs(c) > 1e-4) wallHit++;
   }
   S.prev = cur; S.cur = next; S.next = prev;
-  if (waveTex) { waveTex.image.data = S.cur; waveTex.needsUpdate = true; }
+  if (waveTex) syncWaveTextureData(S);
   stats.steps++; stats.energy = +energy.toFixed(6); stats.maxAbs = +maxAbs.toFixed(6); stats.wallContacts += wallHit;
 }
 function stepWaveSimulation(dt) {
@@ -5069,7 +5093,7 @@ function getState() {
     m4: { hall: { x: M4_HALL.x, z: M4_HALL.z, radius: M4_HALL.r, doorHalf: M4_HALL.doorHalf, zone: '圆形实验厅 · ROTUNDA' }, tutorialMapPreserved: true, activeFlowers: M3_FLOWER_IDS.slice(), flowerSites: M3_FLOWER_SITES.map((s) => ({ ...s })), railColliders: 3, hallColumnColliders: M4_HALL.columnCount, oldNorthFakeWallRemoved: true, blindWindows: 12, gateFacade: true, portalRamp: true, galleryRailPlinth: true, gateSeamsFixed: true, aoTessellation: { angular: 128, radialStep: 1.5, wallStep: 0.6, columnStep: 0.7 } },
     vertexAO: { available: !!vertexAOStats.available, meshes: vertexAOStats.meshes || 0, active: !!vertexAOStats.active, coloredMaterials: vertexAOStats.coloredMaterials || 0, source: vertexAOStats.source },
     tileFinish: { active: !!tileFinishStats.active, materials: tileFinishStats.count, meanClearcoat: +tileFinishStats.meanClearcoat.toFixed(3), clearcoatRange: [0.10, 0.32], roughnessScaleRange: [0.88, 0.96], microNormalRange: [0.07, 0.17], microNormal: 'tile_glaze_micro_normal.png', tiers: 'extreme only', look: 'thin glaze / restrained damp sheen' },
-    wave: waveSim ? { active: state.quality === 'extreme', grid: [waveSim.w, waveSim.h], activeCells: waveSim.activeIdx.length, obstacleCells: waveSim.obstacleCells, impulses: waveSim.stats.impulses, steps: waveSim.stats.steps, energy: waveSim.stats.energy, maxAbs: waveSim.stats.maxAbs, wallContacts: waveSim.stats.wallContacts, lastImpulse: waveSim.stats.lastImpulse } : null,
+    wave: waveSim ? { active: state.quality === 'extreme', sampling: waveSim.useHalf ? 'half-float-linear-fallback' : ((waveSim.linearFloat && !waveSim.forceNearest) ? 'float-linear' : 'float-nearest'), useHalf: !!waveSim.useHalf, linearFloat: !!waveSim.linearFloat, grid: [waveSim.w, waveSim.h], activeCells: waveSim.activeIdx.length, obstacleCells: waveSim.obstacleCells, impulses: waveSim.stats.impulses, steps: waveSim.stats.steps, energy: waveSim.stats.energy, maxAbs: waveSim.stats.maxAbs, wallContacts: waveSim.stats.wallContacts, lastImpulse: waveSim.stats.lastImpulse } : null,
     extreme: { enabled: state.quality === 'extreme', passes: extremePasses, aoTemporal: extremeHistoryValid, aoHistoryBlend: 0.82, tSceneLens: !!(lensMat && lensRT && lensMat.uniforms.tScene.value === lensRT.texture), shadow: { enabled: !!(keyLight && keyLight.castShadow), size: keyLight && keyLight.shadow ? keyLight.shadow.mapSize.x : 0, keyIntensity: keyLight ? keyLight.intensity : 0, hemiIntensity: hemiLight ? hemiLight.intensity : 0, focus: extremeShadowCx < 1e8 ? [+extremeShadowCx.toFixed(2), +extremeShadowCz.toFixed(2)] : null, followsView: false }, ao: 'world-space baked vertex AO (extreme only)', reflections: 'screen-space depth ray-march (wet pool/gallery zones only; dry rotunda excluded; 5m fade, 5-tap soft, strength .55; water keeps planar mirror)', contactShadows: 'disabled (m3-17 view-stable lighting)', rays: true, ssrStrength: 0.55, bakedAO: !!(state.quality === 'extreme' && vertexAOStats.available && vertexAOStats.active) }, everLocked: state.everLocked,
     controls: { raiseMode: gameplayCfg.raiseMode, sprintMode: gameplayCfg.sprintMode, sensitivity: gameplayCfg.sensitivity, invertY: !!gameplayCfg.invertY, flowerFeedback: gameplayCfg.flowerFeedback, skipGuide: !!gameplayCfg.skipGuide, runToggled: !!gameplayInputState.runToggled, bindings: { ...bindings } },
     touch: { enabled: !!touchState.enabled, active: !!(touchUI && touchUI.classList.contains('active')), stickPointer: touchState.stickPointerId, magnitude: +touchState.magnitude.toFixed(3), stickX: +touchState.stickX.toFixed(3), stickY: +touchState.stickY.toFixed(3), sprinting: !!touchState.sprinting, threshold: TOUCH_SPRINT_THRESHOLD, deadZone: TOUCH_DEADZONE, buttons: ['camera', 'shutter', 'album', 'menu'], sprintButton: false },
