@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createAudioEngine } from './audio.js?v=20270101-m3-10';
+import { createAudioEngine } from './audio.js?v=20270102-m4-05';
 
 const $ = (s) => document.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -30,11 +30,12 @@ const GALLERY_WALK_EDGE = 0.655;  // walkway + its two pale border strips
 const START = { x: 0.28, z: 22.20, yaw: 0.0, pitch: 0.045 };
 
 const CFG = {
+  extreme:  { label: 'EXTREME',  dprCap: 1.35, reflection: 0.65, lights: 9, galleryLights: 4, minScale: 0.70, targetMs: 33.4 },
   high:     { label: 'HIGH',     dprCap: 1.35, reflection: 0.50, lights: 9, galleryLights: 4, minScale: 0.65, targetMs: 16.7 },
   balanced: { label: 'BALANCED', dprCap: 1.00, reflection: 0.35, lights: 5, galleryLights: 2, minScale: 0.60, targetMs: 16.7 },
   perf:     { label: 'PERF',     dprCap: 0.78, reflection: 0.20, lights: 0, galleryLights: 0, minScale: 0.55, targetMs: 22.0 },
 };
-const QUALITY_ORDER = ['high', 'balanced', 'perf'];
+const QUALITY_ORDER = ['extreme', 'high', 'balanced', 'perf'];
 const PARAMS = new URLSearchParams(location.search);
 const initialQuality = CFG[PARAMS.get('q')] ? PARAMS.get('q') : 'high';
 
@@ -59,13 +60,15 @@ const bodycam = {
 };
 const keys = Object.create(null);
 const drag = { id: null, x: 0, y: 0, moved: false, total: 0, shootCandidate: false };
+const TOUCH_SPRINT_THRESHOLD = 0.82, TOUCH_DEADZONE = 0.16;
+const touchState = { enabled: false, override: false, stickPointerId: null, originX: 0, originY: 0, radius: 46, stickX: 0, stickY: 0, magnitude: 0, sprinting: false };
 const perf = {
   ema: 16.7, last: 0, lastHudPerf: 0, lastHud: 0, adjustAt: 0, lastChange: 0,
   stats: { calls: 0, triangles: 0 }, firstFrameAt: 0,
 };
 const run = { active: false, startedAt: 0, elapsedMs: 0, endedAt: 0, photoCount: 0 };
 // Per-run first-time guide state (not persisted; every new run shows again).
-const guideState = { moved: false, camera: false, album: false, complete: false, distance: 0 };
+const guideState = { moved: false, camera: false, album: false, menu: false, menuOpen: false, complete: false, distance: 0 };
 const GUIDE_MOVE_DISTANCE = 0.5;
 // M3 first-bloom state (per run, no persistence). Camera-only reveal geometry lives
 // in m3RevealScene and is rendered only into camState.viewRT (never the eye view).
@@ -73,17 +76,17 @@ const m3State = {
   foundFlowers: { lotus: false, land: false },
   seenFlowers: { lotus: false, land: false }, // once seen in the LCD this run, the bloom stays visible at any later distance
   flowerFound: false, // true only after BOTH flowers have been photographed
-  objective: '寻找两朵发出光芒的花', objectiveShown: false,
+  objective: '寻找圆厅中央的发光花', objectiveShown: false,
   pendingSuccess: null, pendingFailure: null, lastVerdict: null,
 };
 const m3Card = { open: false, hadLock: false };
 let m3RevealScene = null, m3GlowTexture = null;
 let m3FlowerVisuals = {}; // id -> { group, glow }
-let m3FlowerSamplesLocal = {}; // id -> Vector3[16] (lotus petals / lily bells)
+let m3FlowerSamplesLocal = {}; // id -> Vector3[16] (lotus petals / rose blossom samples)
 let m3FoliageStats = { groundBlades: 0, waterBlades: 0, waterLeaves: 0, fieldRadius: 24, densityMultiplier: 3.2 };
 let m3FoliageMeshes = []; // rebuilt by setM3FieldRadius() — future big-map radius hook
 let m3FlowerVisibility = { lotus: 0, land: 0 }; // current fade factor: 0 hidden → 1 fully visible
-let m3FlowerUltraAssets = null; // { lotus, lily, meta, textures } loaded from assets/flowers
+let m3FlowerUltraAssets = null; // { lotus, roseStandard, roseUltra, meta, textures } loaded from assets/flowers
 let m3FlowerSets = null; // { standard:{visuals,samples}, ultra?:{visuals,samples} }
 let m3ActiveFlowerDetail = 'standard';
 let m3GrassTextures = null; // original grass micro-maps (extreme layer only)
@@ -100,10 +103,14 @@ const m3GrassWindU = { time: { value: 0 } };
 const M3_REVEAL_MIN_PROGRESS = 0.001;
 const M3_FLOWER_SAMPLES_THRESHOLD = 2 / 3;
 const M3_FLOWER_HEIGHT_MIN = 0.035; // lotus reference: fraction of frame height at the capture view; 3.5% gives ~8m walking distance
-const M3_LAND_FLOWER_HEIGHT_MIN = 0.018; // user 2027-01-01 21:30: lily now 1.1× (from 1.5×); its angular-size gate scales with the actual blossom (8m ≈2.1%, same ~8m allowance)
-const M3_FLOWER_POS = new THREE.Vector3(7.89, WATER_Y + 0.02, 15.0); // ninth→tenth round: right of spawn in the EAST pool; 37.1m from the north lily (was 13.7m)
-const M3_LAND_FLOWER_POS = new THREE.Vector3(0.0, 0.015, -21.25); // north platform, opposite end from the old west-walk spot
-const M3_FLOWER_IDS = ['lotus', 'land']; // both must be photographed (any order) for M3 completion
+const M3_LAND_FLOWER_HEIGHT_MIN = 0.009; // rose photo gate: measured 3.2m=0.046, 8m=0.010 after the 5-petal white-rose replacement
+// M4 experiment: one active flower site at the circular-hall centre. Old lotus/rose
+// positions are retired (both constants collapse to the same xz so the existing max
+// field weighting remains single-density). Future random sites can replace this list.
+const M3_FLOWER_SITES = Object.freeze([Object.freeze({ id: 'land', kind: 'land', x: 0, y: 0.012, z: -75.6, fieldRadius: 24 })]);
+const M3_FLOWER_POS = new THREE.Vector3(0, WATER_Y + 0.02, -75.6);       // retired lotus slot = same field centre
+const M3_LAND_FLOWER_POS = new THREE.Vector3(0, 0.012, -75.6);           // active white rose at rotunda centre
+const M3_FLOWER_IDS = M3_FLOWER_SITES.map((s) => s.id);
 let M3_FIELD_RADIUS = 24; // BOTH blooms share this circular radius; change at runtime via setM3FieldRadius() (reserved big-map hook)
 const M3_FIELD_DENSITY_MULT = 3.2; // both the near max and far min density are scaled >=3x vs the previous field
 const M3_VISIBLE_RADIUS = 10.0; // both blooms only begin to appear in the LCD within 10m (unseen)
@@ -129,6 +136,9 @@ const POOLS = [
 // flooded service gallery beyond the north portal (Blender y 28.45..51.6 -> z -28.45..-51.6)
 const GALLERY = { z0: -51.60, z1: -28.45, x: 4.0, pierX: 2.25, walkHalf: 0.63 };
 const GALLERY_PIERS_Z = [-31.8, -35.8, -39.8, -43.8, -47.8];
+// M4 experiment: circular poolcore rotunda attached north of the flooded gallery.
+// Radius equals the flower-attached vegetation field radius (24m). JS z = -Blender Y.
+const M4_HALL = Object.freeze({ x: 0, z: -75.6, r: 24, doorHalf: 1.30, columnRadius: 21.0, columnCount: 20, centerZ: -75.6 });
 
 // ── DOM ───────────────────────────────────────────────────────────────────
 const canvas = $('#scene');
@@ -181,6 +191,8 @@ const guideSegEls = {};
 if (playGuide) for (const el of playGuide.querySelectorAll('.guide-seg')) guideSegEls[el.dataset.guide] = el;
 const guideMoveKeys = $('#guideMoveKeys'), guideCameraKey = $('#guideCameraKey'), guideCameraVerb = $('#guideCameraVerb');
 const guideShutterKey = $('#guideShutterKey'), guideAlbumKey = $('#guideAlbumKey');
+const guideMenuKey = $('#guideMenuKey'), guideMenuVerb = $('#guideMenuVerb'), pauseGuideHint = $('#pauseGuideHint');
+const guideShutterVerb = $('#guideShutterVerb'), guideAlbumVerb = $('#guideAlbumVerb');
 const flowerFeedbackButtons = Array.from(document.querySelectorAll('[data-flower-feedback]'));
 const flowerDetailButtons = Array.from(document.querySelectorAll('[data-flower-detail]'));
 const grassDetailButtons = Array.from(document.querySelectorAll('[data-grass-detail]'));
@@ -190,6 +202,8 @@ const albumScreen = $('#albumScreen'), albumGrid = $('#albumGrid'), albumEmpty =
 const albumCountLabel = $('#albumCountLabel'), albumPageLabel = $('#albumPageLabel');
 const albumFocusInfo = $('#albumFocusInfo'), albumPrevBtn = $('#albumPrevBtn'), albumNextBtn = $('#albumNextBtn');
 const albumDownloadBtn = $('#albumDownloadBtn'), albumCloseBtn = $('#albumCloseBtn'), albumToast = $('#albumToast');
+const touchUI = $('#touchUI'), touchStickZone = $('#touchStickZone'), touchStickBase = $('#touchStickBase'), touchStickKnob = $('#touchStickKnob'), touchSprintHint = $('#touchSprintHint');
+const touchCameraBtn = $('#touchCameraBtn'), touchShutterBtn = $('#touchShutterBtn'), touchAlbumBtn = $('#touchAlbumBtn'), touchMenuBtn = $('#touchMenuBtn');
 const errorPanel = $('#errorPanel');
 const errorText = $('#errorText');
 const fpsReadout = $('#fpsReadout');
@@ -209,12 +223,15 @@ const audio = createAudioEngine();
 // ── three.js globals ───────────────────────────────────────────────────────
 let renderer, scene, camera, gltf, envRT = null;
 let MATS = {};
+let vertexAOStats = { available: false, meshes: 0, active: false, source: 'none' };
 let tileTex = {};
+let glazeMicroNormal = null;
 const waterGroup = new THREE.Group();
 const beamsGroup = new THREE.Group();
 const glowGroup = new THREE.Group();
 let waterMeshes = [];
 let waterMat = null;
+let waveSim = null, waveTex = null, waveClock = 0, waveAccumulator = 0;
 let waterMats = [];
 let wadingFloorMesh = null;
 let waterClock = 0;
@@ -244,7 +261,28 @@ let resolutionApplies = 0;
 let reflectionFrame = 0;
 let reflCam = null, reflRT = null, waterClipPlane = null;
 let lensRT = null, lensScene = null, lensCam = null, lensMat = null;
+let extremeRT = null, extremeScene = null, extremeCam = null, extremeMat = null, extremePasses = 0;
+let extremeAOMat = null, extremeAORead = null, extremeAOWrite = null, extremeQuad = null, extremeHistoryValid = false;
+const extremePrevView = new THREE.Matrix4(), extremePrevViewProj = new THREE.Matrix4(), extremeCurrViewProj = new THREE.Matrix4();
+const extremeLightDir = new THREE.Vector3();
+const EXTREME_KEY_OFFSET = new THREE.Vector3(-4.0, 9.5, 4.0);
+let extremeShadowCx = 1e9, extremeShadowCz = 1e9;
+function syncExtremeKeyLight() {
+  if (!keyLight || state.quality !== 'extreme') return;
+  // Player-position follow only: turning the camera must NOT move the shadow frustum.
+  let cx = player.x, cz = player.z;
+  const snap = 0.5; cx = Math.round(cx / snap) * snap; cz = Math.round(cz / snap) * snap;
+  if (cx === extremeShadowCx && cz === extremeShadowCz) return;
+  extremeShadowCx = cx; extremeShadowCz = cz;
+  keyLight.target.position.set(cx, 0, cz);
+  keyLight.position.set(cx + EXTREME_KEY_OFFSET.x, EXTREME_KEY_OFFSET.y, cz + EXTREME_KEY_OFFSET.z);
+  keyLight.target.updateMatrixWorld(); keyLight.updateMatrixWorld();
+}
+
 const lensPrev = { yaw: 0, pitch: 0, blurX: 0, blurY: 0 };
+// Final user-selected main ground-blade height baseline (2027-01-02). Standard and
+// extreme main ground layers use this range; continuous turf/seedheads are separate.
+const M3_GRASS_HEIGHT_BASELINE = Object.freeze({ min: 0.02, max: 0.80 });
 const VISUAL_DEFAULTS = Object.freeze({
   quality: 'high', adapt: true, blur: 0.22, distort: 0.085, chroma: 0.0018,
   vignette: 0.30, grain: 0.012, exposure: 0.94, fov: 64, shake: 1.0,
@@ -270,7 +308,7 @@ const ACTION_DEFS = Object.freeze([
   { id: 'run', label: '奔跑', desc: '快走（按住 / 切换）', group: '移动', defaultCode: 'ShiftLeft' },
   { id: 'camera', label: '举起相机', desc: '根据举镜模式举起 / 放下', group: '相机', defaultCode: 'Mouse2' },
   { id: 'shutter', label: '快门', desc: '拍摄照片', group: '相机', defaultCode: 'Mouse0' },
-  { id: 'album', label: '相册', desc: '举镜时打开；相册内关闭', group: '系统', defaultCode: 'KeyP' },
+  { id: 'album', label: '相册', desc: '探索中随时打开（自动举镜）；相册内关闭', group: '系统', defaultCode: 'KeyP' },
   { id: 'mute', label: '静音', desc: '静音 / 恢复全部音效', group: '系统', defaultCode: 'KeyM' },
 ]);
 const actionById = Object.fromEntries(ACTION_DEFS.map((a) => [a.id, a]));
@@ -330,11 +368,97 @@ const camState = {
 // Photo album playback: opened with P only while the camera is raised. Photos are
 // the current run's in-memory camState.photos (no persistence across reload).
 const albumState = {
-  open: false, page: 0, focus: 0, hadLock: false,
+  open: false, opening: false, page: 0, focus: 0, hadLock: false,
   dirHandle: null, dirName: '', saving: false, toastTimer: 0,
 };
+// ── character inventory interface (reserved for future gameplay) ──────────────
+// This is deliberately a CHARACTER-attached inventory, NOT a backpack: six finite
+// body slots (one item per slot), no grid/weight/stack/pockets-inside-pockets.
+// No UI or item behaviours are implemented here; future gameplay owns definitions,
+// pickup rules, and usage. Each slot currently accepts any item (accepts:null);
+// a future gameplay pass can give a slot a `tags` whitelist without changing the API.
+const CHARACTER_INVENTORY_LAYOUT = Object.freeze([
+  Object.freeze({ id: 'handR', zone: 'hand', label: '右手', accepts: null }),
+  Object.freeze({ id: 'handL', zone: 'hand', label: '左手', accepts: null }),
+  Object.freeze({ id: 'beltR', zone: 'belt', label: '右腰', accepts: null }),
+  Object.freeze({ id: 'beltL', zone: 'belt', label: '左腰', accepts: null }),
+  Object.freeze({ id: 'pocketR', zone: 'pocket', label: '右口袋', accepts: null }),
+  Object.freeze({ id: 'pocketL', zone: 'pocket', label: '左口袋', accepts: null }),
+]);
+function createCharacterInventory(layout = CHARACTER_INVENTORY_LAYOUT) {
+  const slots = new Map(layout.map((s) => [s.id, { ...s, accepts: s.accepts ? s.accepts.slice() : null, item: null }]));
+  const listeners = new Set();
+  let revision = 0, nextInstance = 1;
+  const cloneItem = (item) => item ? JSON.parse(JSON.stringify(item)) : null;
+  const slotCopy = (s) => ({ id: s.id, zone: s.zone, label: s.label, accepts: s.accepts, capacity: 1, item: cloneItem(s.item) });
+  function snapshot() {
+    const list = Array.from(slots.values());
+    return {
+      kind: 'character', notBackpack: true, revision, count: list.filter((s) => s.item).length,
+      capacity: slots.size, slots: list.map(slotCopy),
+      capabilities: { grid: false, weight: false, stacking: false, nestedContainers: false, quickEquip: false },
+    };
+  }
+  function emit(reason, detail = {}) {
+    revision++;
+    const ev = { reason, revision, ...detail };
+    for (const fn of listeners) { try { fn(ev); } catch (err) { console.warn('[characterInventory] listener failed', err); } }
+    return ev;
+  }
+  function accepts(slot, item) { return !slot.accepts || !item.tags || item.tags.some((t) => slot.accepts.includes(t)); }
+  function put(slotId, item) {
+    const slot = slots.get(slotId);
+    if (!slot) return { ok: false, reason: 'unknown_slot' };
+    if (slot.item) return { ok: false, reason: 'occupied', slotId };
+    if (!item || typeof item.id !== 'string' || !item.id || typeof item.label !== 'string' || !item.label) return { ok: false, reason: 'invalid_item' };
+    const entry = { ...cloneItem(item), instanceId: item.instanceId || ('ci-' + (nextInstance++)) };
+    if (!accepts(slot, entry)) return { ok: false, reason: 'tag_mismatch', slotId };
+    slot.item = entry;
+    emit('put', { slotId, item: cloneItem(entry) });
+    return { ok: true, slotId, item: cloneItem(entry), revision };
+  }
+  function take(slotId) {
+    const slot = slots.get(slotId);
+    if (!slot) return { ok: false, reason: 'unknown_slot' };
+    if (!slot.item) return { ok: false, reason: 'empty', slotId };
+    const item = cloneItem(slot.item); slot.item = null;
+    emit('take', { slotId, item });
+    return { ok: true, slotId, item, revision };
+  }
+  function move(fromId, toId) {
+    if (fromId === toId) return { ok: false, reason: 'same_slot' };
+    const from = slots.get(fromId), to = slots.get(toId);
+    if (!from || !to) return { ok: false, reason: 'unknown_slot' };
+    if (!from.item) return { ok: false, reason: 'empty', slotId: fromId };
+    if (to.item) return { ok: false, reason: 'occupied', slotId: toId };
+    if (!accepts(to, from.item)) return { ok: false, reason: 'tag_mismatch', slotId: toId };
+    const item = from.item; from.item = null; to.item = item;
+    emit('move', { fromId, toId, item: cloneItem(item) });
+    return { ok: true, fromId, toId, item: cloneItem(item), revision };
+  }
+  function swap(aId, bId) {
+    if (aId === bId) return { ok: false, reason: 'same_slot' };
+    const a = slots.get(aId), b = slots.get(bId);
+    if (!a || !b) return { ok: false, reason: 'unknown_slot' };
+    if (!a.item || !b.item) return { ok: false, reason: 'empty' };
+    if ((a.item && !accepts(b, a.item)) || (b.item && !accepts(a, b.item))) return { ok: false, reason: 'tag_mismatch' };
+    const q = a.item; a.item = b.item; b.item = q;
+    emit('swap', { aId, bId });
+    return { ok: true, revision };
+  }
+  function reset(reason = 'run_reset') {
+    let changed = false;
+    for (const slot of slots.values()) if (slot.item) { slot.item = null; changed = true; }
+    if (changed) emit(reason);
+    return changed;
+  }
+  function subscribe(fn) { if (typeof fn !== 'function') return () => {}; listeners.add(fn); return () => listeners.delete(fn); }
+  return { getState: snapshot, put, take, move, swap, reset, subscribe, getLayout: () => layout.map((s) => ({ ...s, accepts: s.accepts ? s.accepts.slice() : null })) };
+}
+const characterInventory = createCharacterInventory();
 const textureMatrix = new THREE.Matrix4();
 let wellLights = [];
+let m4HallLights = [];
 let galleryLights = [];
 let hemiLight = null, keyLight = null;
 let glowTex = null;
@@ -358,14 +482,34 @@ function buildColliders() {
     box(-1.70, -1.25, s * 23.2, s * 28.25); box(1.25, 1.70, s * 23.2, s * 28.25);
     if (s === 1) box(-1.70, 1.70, s * 27.95, s * 28.30);
   }
-  // flooded gallery shell: south wall wings around the 2.5 m portal, side walls, closed end
+  // flooded gallery shell: south wall wings around the 2.5 m portal, side walls; the old
+  // north fake end wall is now open around the M4 portal (jambs remain each side).
   box(-4.30, -1.25, -28.45, -28.19); box(1.25, 4.30, -28.45, -28.19);
   box(-4.30, -4.00, -51.90, -28.19); box(4.00, 4.30, -51.90, -28.19);
-  box(-4.30, 4.30, -51.90, -51.60);
+  box(-4.30, -1.30, -51.90, -51.60); box(1.30, 4.30, -51.90, -51.60);
   // gallery piers stand in the shallow water as solid square AABBs
   for (const z of GALLERY_PIERS_Z) {
     for (const x of [-GALLERY.pierX, GALLERY.pierX]) box(x - 0.20, x + 0.20, z - 0.20, z + 0.20);
   }
+  // m4-01: iron rails finally get collision volumes (from the actual source bounds):
+  // central-pool east/west rails z±19.15, and the gallery east rail z -50.98..-28.83.
+  box(-2.49, -2.42, -19.15, 19.15); box(2.42, 2.49, -19.15, 19.15);
+  box(0.71, 0.77, -50.98, -28.83);
+  // M4 rotunda: 20 square column bases at radius 21m, angles every 18°.
+  for (let i = 0; i < M4_HALL.columnCount; i++) {
+    const a = -Math.PI / 2 + (i + 0.5) * 2 * Math.PI / M4_HALL.columnCount;
+    const cx = M4_HALL.x + M4_HALL.columnRadius * Math.cos(a), cz = M4_HALL.z - M4_HALL.columnRadius * Math.sin(a);
+    box(cx - 0.48, cx + 0.48, cz - 0.48, cz + 0.48);
+  }
+}
+function inM4Hall(x, z) { return Math.hypot(x - M4_HALL.x, z - M4_HALL.z) <= M4_HALL.r; }
+function m4RoundWallBlocks(x, z) {
+  if (z > -51.60) return false; // old map colliders still own positions south of the hall threshold
+  const d = Math.hypot(x - M4_HALL.x, z - M4_HALL.z);
+  if (d <= M4_HALL.r - PLAYER_R) return false;
+  // Only the south-facing gateway is passable (the gallery walkway axis).
+  if (z > M4_HALL.centerZ && Math.abs(x) < M4_HALL.doorHalf - PLAYER_R) return false;
+  return true;
 }
 
 function poolAt(x, z) {
@@ -389,6 +533,10 @@ function groundHeightAt(x, z) {
   if (z < GALLERY.z1 && z > GALLERY.z0 && Math.abs(x) < GALLERY.x - 0.02) {
     return Math.abs(x) <= GALLERY_WALK_EDGE ? GALLERY_WALK_TOP : GALLERY_FLOOR;
   }
+  // m4-02 tiled threshold ramp: gallery walkway 0.10m → rotunda floor 0.0m over0.9m.
+  if (z <= GALLERY.z0 && z > -52.47 && Math.abs(x) <= GALLERY_WALK_EDGE + 0.005) {
+    return GALLERY_WALK_TOP * (1 - clamp((-51.60 - z) / 0.85, 0, 1));
+  }
   return 0;
 }
 function waterDepthAt(x, z) {
@@ -400,6 +548,7 @@ function hitsCollider(x, z) {
     const b = COLLIDERS[i];
     if (x > b.x0 - PLAYER_R && x < b.x1 + PLAYER_R && z > b.z0 - PLAYER_R && z < b.z1 + PLAYER_R) return b;
   }
+  if (m4RoundWallBlocks(x, z)) return { x0: x, x1: x, z0: z, z1: z, m4Wall: true };
   return null;
 }
 function moveWithCollisions(dx, dz) {
@@ -417,6 +566,7 @@ function moveWithCollisions(dx, dz) {
 }
 
 function zoneName(x, z) {
+  if (inM4Hall(x, z)) return '圆形实验厅 · ROTUNDA';
   const inPool = poolAt(x, z);
   if (inPool) return inPool === POOLS[0] ? '中央池 · CENTRAL POOL' : (x < 0 ? '西池 · WEST POOL' : '东池 · EAST POOL');
   if (z < -28.30) return '漫水支廊 · FLOODED GALLERY';
@@ -466,7 +616,8 @@ function initRenderer() {
   renderer.toneMappingExposure = 0.94;
   renderer.autoClear = true;
   renderer.info.autoReset = false;
-  renderer.shadowMap.enabled = false;
+  renderer.shadowMap.enabled = true; // only EXTREME sets a shadow-casting light; other tiers do no shadow pass
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setClearColor(0x09110f, 1);
   try {
     const gl = renderer.getContext();
@@ -503,6 +654,7 @@ function initRenderer() {
   beamsGroup.renderOrder = 3;
   buildColliders();
   setupLensPost();
+  setupExtremePost();
 }
 
 function loadTexture(tl, path, colorSpace) {
@@ -530,6 +682,7 @@ async function loadAssets() {
     jobs.push(loadTexture(tl, `assets/textures/tile_${fam}_rough.jpg`, THREE.NoColorSpace)
       .then((t) => { tileTex[fam].rough = t; }));
   }
+  glazeMicroNormal = await loadTexture(tl, 'assets/textures/tile_glaze_micro_normal.png', THREE.NoColorSpace);
   tileTex.misc = {};
   const extraMaps = [
     ['steelAlbedo', 'assets/textures/metal_steel_albedo.jpg', THREE.SRGBColorSpace],
@@ -549,7 +702,16 @@ async function loadAssets() {
   await Promise.all(jobs);
   setLoader(34, '载入 23 个合并材质块 · one GLB');
   const gl = new GLTFLoader();
-  gltf = await gl.loadAsync('assets/walk_scene.glb');
+  try {
+    gltf = await gl.loadAsync('assets/walk_scene_ao.glb');
+    let colored = 0; gltf.scene.traverse((o) => { if (o.isMesh && o.geometry.attributes.color) colored++; });
+    vertexAOStats = { available: colored > 0, meshes: colored, active: false, source: 'walk_scene_ao.glb' };
+    if (!colored) console.warn('[WALK] walk_scene_ao.glb has no COLOR_0; baked AO disabled');
+  } catch (aoErr) {
+    console.warn('[WALK] walk_scene_ao.glb unavailable, falling back to walk_scene.glb without baked AO', aoErr);
+    gltf = await gl.loadAsync('assets/walk_scene.glb');
+    vertexAOStats = { available: false, meshes: 0, active: false, source: 'walk_scene.glb fallback' };
+  }
   setLoader(72, '载入手持数码相机 · CC0 LOD0 减面模型');
   const camGltf = await gl.loadAsync('assets/camera/digital_camera_opt.glb');
 
@@ -558,13 +720,14 @@ async function loadAssets() {
   // procedural flower set remains available and becomes the effective fallback.
   setLoader(75, '载入 Blender 原创高精度双花 · ultra GLB + PBR maps');
   try {
-    const [ultraLotus, ultraLily] = await Promise.all([
-      gl.loadAsync('assets/flowers/lotus_ultra.glb'), gl.loadAsync('assets/flowers/lily_ultra.glb'),
+    const [ultraLotus, ultraRoseStd, ultraRoseUltra] = await Promise.all([
+      gl.loadAsync('assets/flowers/lotus_ultra.glb'), gl.loadAsync('assets/flowers/rose_ultra.glb'), gl.loadAsync('assets/flowers/rose_ultra.glb'),
     ]);
     const meta = await fetch('assets/flowers/flower_ultra_meta.json').then((r) => r.json());
+    const roseMeta = await fetch('assets/flowers/rose_ultra_meta.json').then((r) => r.json());
+    meta.rose = roseMeta.rose;
     const texFiles = {
       lotusAlbedo: ['lotus_petal_albedo.png', THREE.SRGBColorSpace], lotusNormal: ['lotus_petal_normal.png', THREE.NoColorSpace],
-      lilyAlbedo: ['lily_bell_albedo.png', THREE.SRGBColorSpace], lilyNormal: ['lily_bell_normal.png', THREE.NoColorSpace],
       leafAlbedo: ['leaf_albedo.png', THREE.SRGBColorSpace], leafNormal: ['leaf_normal.png', THREE.NoColorSpace],
     };
     const textures = {};
@@ -572,7 +735,7 @@ async function loadAssets() {
       const t = await loadTexture(tl, 'assets/flowers/' + file, cs);
       t.flipY = false; t.needsUpdate = true; textures[key] = t;
     }));
-    m3FlowerUltraAssets = { lotus: ultraLotus.scene, lily: ultraLily.scene, meta, textures };
+    m3FlowerUltraAssets = { lotus: ultraLotus.scene, roseStandard: ultraRoseStd.scene, roseUltra: ultraRoseUltra.scene, meta, textures };
   } catch (err) {
     console.warn('[M3] ultra flowers unavailable — standard procedural flowers remain', err);
     m3FlowerUltraAssets = null;
@@ -997,9 +1160,9 @@ function buildM3TurfRecords() {
   m3TurfRadius = TR;
   if (TR <= 0) return [];
   const spacing = 0.095;
-  const x0 = Math.max(-11.86, Math.min(M3_FLOWER_POS.x, M3_LAND_FLOWER_POS.x) - TR);
-  const x1 = Math.min(11.86, Math.max(M3_FLOWER_POS.x, M3_LAND_FLOWER_POS.x) + TR);
-  const z0 = Math.max(-51.56, Math.min(M3_FLOWER_POS.z, M3_LAND_FLOWER_POS.z) - TR);
+  const x0 = Math.max(-24.3, Math.min(M3_FLOWER_POS.x, M3_LAND_FLOWER_POS.x) - TR);
+  const x1 = Math.min(24.3, Math.max(M3_FLOWER_POS.x, M3_LAND_FLOWER_POS.x) + TR);
+  const z0 = Math.max(-99.9, Math.min(M3_FLOWER_POS.z, M3_LAND_FLOWER_POS.z) - TR);
   const z1 = Math.min(23.12, Math.max(M3_FLOWER_POS.z, M3_LAND_FLOWER_POS.z) + TR);
   const rnd = m3RandFactory(0x711f8a3c);
   const out = [];
@@ -1042,7 +1205,7 @@ function buildM3StandardTurf(records) {
 // LCD-only circular guidance fields. There is no pollen any more: each bloom owns
 // ONE 24 m circular field, centred on that bloom. Every surface point inside a circle
 // is filled by surface type — dry walkable tile ⇒ grass blades; pooled water ⇒ duckweed
-// leaves + small water-grass. So the north lily's circle puts duckweed on the water it
+// leaves + small water-grass. So the north rose's circle puts duckweed on the water it
 // reaches, and the lotus's circle puts grass on the dry pool banks it reaches. Both
 // flowers use the same radius. Overlap takes the DENSER of the two flowers (never sums).
 const M3_FIELD_GROUND_KERNEL = { clearance: 0.55, min: 1.7, max: 134.0 }; // min lowered to 1/4 of 6.8; max unchanged
@@ -1053,7 +1216,8 @@ function m3FieldSurfaceKind(x, z) {
   const inHall = Math.abs(x) < 11.86 && z > -23.15 && z < 23.12;
   const inPassage = Math.abs(x) < 1.20 && z <= -23.15 && z > -28.45;
   const inGallery = Math.abs(x) < 3.97 && z <= -28.45 && z > -51.56;
-  if (!inHall && !inPassage && !inGallery) return -1;
+  const inRotunda = Math.hypot(x - M4_HALL.x, z - M4_HALL.z) < M4_HALL.r - 0.30;
+  if (!inHall && !inPassage && !inGallery && !inRotunda) return -1;
   if (m3FootprintHit(x, z, 0.025)) return -1;
   return waterDepthAt(x, z) > 0.004 ? 1 : 0; // 1 = water, 0 = dry tile / dry mosaic
 }
@@ -1111,6 +1275,55 @@ function makeM3DuckweedMaterial() {
     emissive: new THREE.Color(0x0b2422), emissiveIntensity: 0.018,
   });
   m.name = 'M3_DUCKWEED_COOL_SAGE_WET_PBR';
+  // m3-18: leaves gently sway in all tiers (idle micro motion); in EXTREME they
+  // also follow the wave-equation height field: vertical bob from hC and a tiny
+  // horizontal shift from its gradient, sampled in the vertex shader per instance.
+  if (waterMat) {
+    const wu = waterMat.uniforms;
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.tWave = wu.tWave;
+      shader.uniforms.uWaveOrigin = wu.uWaveOrigin;
+      shader.uniforms.uWaveInvDx = wu.uWaveInvDx;
+      shader.uniforms.uWaveSize = wu.uWaveSize;
+      shader.uniforms.uSimWaves = wu.uSimWaves;
+      shader.uniforms.uTime = wu.uTime;
+      shader.uniforms.uDuckBob = { value: 0.62 };
+      shader.uniforms.uDuckShift = { value: 2.3 };
+      shader.vertexShader = `uniform sampler2D tWave;\nuniform vec2 uWaveOrigin, uWaveSize;\nuniform float uWaveInvDx, uSimWaves, uTime, uDuckBob, uDuckShift;\n` + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
+        vec4 waveWorld = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          waveWorld = instanceMatrix * waveWorld;
+        #endif
+        waveWorld = modelMatrix * waveWorld;
+        #ifdef USE_INSTANCING
+          vec4 waveCenter = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        #else
+          vec4 waveCenter = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        #endif
+        float waveH = 0.0; vec2 waveG = vec2(0.0);
+        if (uSimWaves > 0.5) {
+          vec2 wt = (waveCenter.xz - uWaveOrigin) * uWaveInvDx + 0.5;
+          vec2 wuv = wt / uWaveSize;
+          vec2 we = 1.0 / uWaveSize;
+          waveH = texture2D(tWave, wuv).r;
+          float hL = texture2D(tWave, wuv - vec2(we.x, 0.0)).r;
+          float hR = texture2D(tWave, wuv + vec2(we.x, 0.0)).r;
+          float hD = texture2D(tWave, wuv - vec2(0.0, we.y)).r;
+          float hU = texture2D(tWave, wuv + vec2(0.0, we.y)).r;
+          waveG = vec2(hR - hL, hU - hD);
+        }
+        float duckPhase = waveCenter.x * 1.9 + waveCenter.z * 2.7;
+        vec2 duckIdle = vec2(sin(uTime * 0.85 + duckPhase) + 0.35 * sin(uTime * 1.97 + duckPhase * 1.3),
+                             cos(uTime * 0.78 + duckPhase * 1.1) + 0.30 * sin(uTime * 1.53 + duckPhase * 0.7));
+        waveWorld.y += waveH * uDuckBob + sin(uTime * 1.08 + duckPhase * 1.7) * 0.0012;
+        waveWorld.xz += waveG * uDuckShift + duckIdle * 0.0012;
+        vec4 mvPosition = viewMatrix * waveWorld;
+        gl_Position = projectionMatrix * mvPosition;
+      `);
+    };
+    m.customProgramCacheKey = () => 'm3-duckweed-wave-v1';
+  }
   return m;
 }
 
@@ -1132,6 +1345,8 @@ function buildM3DensityFields() {
   const leafGeo = new THREE.CircleGeometry(1, 16); leafGeo.rotateX(-Math.PI / 2);
   const leafMat = makeM3DuckweedMaterial();
   const lInst = new THREE.InstancedMesh(leafGeo, leafMat, lCap);
+  const lTopCap = 8000;
+  const lTopInst = new THREE.InstancedMesh(leafGeo, leafMat, lTopCap);
   const bGeo = makeM3BladeGeometry([0.04, 0.20, 0.12], [0.25, 0.58, 0.36]);
   const bMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false });
   const bInst = new THREE.InstancedMesh(bGeo, bMat, bCap);
@@ -1139,7 +1354,7 @@ function buildM3DensityFields() {
   const rand = m3RandFactory(0x24c1f1e2);
   // Sampling bbox follows the CURRENT radius (clipped to the map). This is the piece that
   // makes a future bigger-map radius expansion a single call instead of hard-coded 24m bounds.
-  const mapX0 = -11.86, mapX1 = 11.86, mapZ0 = -51.56, mapZ1 = 23.12;
+  const mapX0 = -24.3, mapX1 = 24.3, mapZ0 = -99.9, mapZ1 = 23.12;
   const bx0 = Math.max(mapX0, Math.min(M3_FLOWER_POS.x, M3_LAND_FLOWER_POS.x) - R);
   const bx1 = Math.min(mapX1, Math.max(M3_FLOWER_POS.x, M3_LAND_FLOWER_POS.x) + R);
   const bz0 = Math.max(mapZ0, Math.min(M3_FLOWER_POS.z, M3_LAND_FLOWER_POS.z) - R);
@@ -1153,7 +1368,7 @@ function buildM3DensityFields() {
   const AVG_G = 4.5, AVG_LEAF = 3.5, AVG_BLADE = 2.5;
   const qBladeCluster = M3_FIELD_BLADE_SHARE * AVG_LEAF / ((1 - M3_FIELD_BLADE_SHARE) * AVG_BLADE + M3_FIELD_BLADE_SHARE * AVG_LEAF);
   const AVG_WATER = qBladeCluster * AVG_BLADE + (1 - qBladeCluster) * AVG_LEAF;
-  let gc = 0, lc = 0, bc = 0, gClusters = 0, lClusters = 0, bClusters = 0, grassBlockedWater = 0, grassBoundaryMiss = 0;
+  let gc = 0, lc = 0, bc = 0, topCount = 0, gClusters = 0, lClusters = 0, bClusters = 0, grassBlockedWater = 0, grassBoundaryMiss = 0;
   for (let n = 0; n < K; n++) {
     const x = bx0 + rand() * (bx1 - bx0), z = bz0 + rand() * (bz1 - bz0);
     const dxL = x - M3_FLOWER_POS.x, dzL = z - M3_FLOWER_POS.z;
@@ -1183,7 +1398,8 @@ function buildM3DensityFields() {
           const wide = 0.75 + rand() * 0.5;
           if (!m3GrassFootprintDry(x2, z2, wide)) { grassBlockedWater++; continue; }
           const c2 = Math.max(0.01, m3FieldClosenessAt(x2, z2, k));
-          const h = 0.04 + 0.18 * Math.pow(c2, 1.15) * (0.65 + 0.55 * rand());
+          const ghLo = M3_GRASS_HEIGHT_BASELINE.min, ghHi = M3_GRASS_HEIGHT_BASELINE.max;
+          const h = ghLo + (ghHi - ghLo) * Math.pow(c2, 1.15) * (0.65 + 0.55 * rand()) / 1.2;
           dummy.position.set(x2, groundHeightAt(x2, z2) + 0.008, z2);
           dummy.rotation.set((rand() - 0.5) * 0.22, rand() * Math.PI * 2, (rand() - 0.5) * 0.22, 'YXZ');
           dummy.scale.set(wide, h, wide); dummy.updateMatrix();
@@ -1222,13 +1438,40 @@ function buildM3DensityFields() {
           if (m3FieldSurfaceKind(x2, z2) !== 1) continue;
           const c2 = Math.max(0.01, m3FieldClosenessAt(x2, z2, k));
           const rad = 0.013 + 0.036 * Math.pow(c2, 0.8) * (0.65 + rand() * 0.7);
-          dummy.position.set(x2, WATER_Y + 0.010 + rand() * 0.006, z2);
-          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-          dummy.scale.set(rad * (0.8 + rand() * 0.5), 1, rad * (0.55 + rand() * 0.5));
+          // No extra RNG calls here: the layer is a deterministic hash of the leaf
+          // position/index, so the established counts and clusters stay identical.
+          const layer = Math.abs((Math.sin(x2 * 12.9898 + z2 * 78.233 + lc * 0.37) * 43758.5453) % 1);
+          let layerMul = 0.96, layerLift = 0.0015, layerDim = 1.0;
+          if (layer < 0.22) { layerMul = 1.30; layerLift = -0.0035; layerDim = 0.76; }       // mature under-layer: big/dark/low
+          else if (layer > 0.80) { layerMul = 0.68; layerLift = 0.0105; layerDim = 1.08; }  // young upper-layer: small/bright/high
+          const y0 = WATER_Y + 0.010 + rand() * 0.006;
+          const yaw = rand() * Math.PI * 2;
+          const wideX = 0.8 + rand() * 0.5, wideZ = 0.55 + rand() * 0.5;
+          dummy.position.set(x2, y0 + layerLift, z2);
+          dummy.rotation.set((layer - 0.5) * 0.10, yaw, (layer - 0.5) * 0.08);
+          dummy.scale.set(rad * wideX * layerMul, 1, rad * wideZ * layerMul);
           dummy.updateMatrix(); lInst.setMatrixAt(lc, dummy.matrix);
           const tint = rand();
-          lInst.setColorAt(lc, new THREE.Color().setRGB(0.62 + 0.24 * tint, 0.80 + 0.18 * tint, 0.82 + 0.16 * tint));
-          lc++; placed++; break;
+          lInst.setColorAt(lc, new THREE.Color().setRGB((0.62 + 0.24 * tint) * layerDim, (0.80 + 0.18 * tint) * layerDim, (0.82 + 0.16 * tint) * layerDim));
+          lc++;
+          // Extra fresh frond layer: one small brighter satellite for every third
+          // mature leaf. Not counted in waterLeaves (the established density stat).
+          if (lc % 3 === 1 && topCount < lTopCap) {
+            const a2 = layer * Math.PI * 2 + lc * 1.31;
+            const dist = rad * (0.55 + layer * 0.45);
+            const tx = x2 + Math.cos(a2) * dist, tz = z2 + Math.sin(a2) * dist;
+            if (m3FieldSurfaceKind(tx, tz) === 1) {
+              const sr = rad * (0.30 + layer * 0.22);
+              dummy.position.set(tx, WATER_Y + 0.021 + layer * 0.006, tz);
+              dummy.rotation.set((layer - 0.5) * 0.16, yaw + 1.7, (layer - 0.5) * 0.12);
+              dummy.scale.set(sr * 1.12, 1, sr * 0.80); dummy.updateMatrix();
+              lTopInst.setMatrixAt(topCount, dummy.matrix);
+              const tc = 0.80 + 0.12 * (1 - layer);
+              lTopInst.setColorAt(topCount, new THREE.Color().setRGB(tc * 0.94, tc, tc * 0.96));
+              topCount++;
+            }
+          }
+          placed++; break;
         }
       }
       if (placed) lClusters++;
@@ -1237,7 +1480,7 @@ function buildM3DensityFields() {
   // Continuous short-turf core (8m around each bloom; standard tier is the default).
   m3TurfRecords = buildM3TurfRecords();
   buildM3StandardTurf(m3TurfRecords);
-  for (const [inst, count, name] of [[gInst, gc, 'M3_GROUND_GRASS_LCD_ONLY'], [lInst, lc, 'M3_WATER_DUCKWEED_LCD_ONLY'], [bInst, bc, 'M3_WATER_GRASS_LCD_ONLY']]) {
+  for (const [inst, count, name] of [[gInst, gc, 'M3_GROUND_GRASS_LCD_ONLY'], [lInst, lc, 'M3_WATER_DUCKWEED_LCD_ONLY'], [lTopInst, topCount, 'M3_WATER_DUCKWEED_TOP_LCD_ONLY'], [bInst, bc, 'M3_WATER_GRASS_LCD_ONLY']]) {
     inst.count = count; inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.frustumCulled = false; inst.name = name; m3RevealScene.add(inst); m3FoliageMeshes.push(inst);
   }
@@ -1249,76 +1492,17 @@ function buildM3DensityFields() {
   m3FoliageStats.clustered = true; m3FoliageStats.clusterAvg = { ground: AVG_G, leaves: AVG_LEAF, waterBlades: AVG_BLADE };
   m3FoliageStats.clusters = { ground: gClusters, leaves: lClusters, waterBlades: bClusters };
   m3FoliageStats.grassBlockedWater = grassBlockedWater; m3FoliageStats.grassBoundaryMiss = grassBoundaryMiss;
+  m3FoliageStats.grassHeightMin = M3_GRASS_HEIGHT_BASELINE.min; m3FoliageStats.grassHeightMax = M3_GRASS_HEIGHT_BASELINE.max;
   m3FoliageStats.turfRadius = m3TurfRadius; m3FoliageStats.turfPlants = m3TurfRecords.length; m3FoliageStats.turfLeaves = m3TurfRecords.length * 4; m3FoliageStats.turfTiers = 'standard+extreme';
   m3FoliageStats.duckweedPBR = !!m3DuckweedTextures; m3FoliageStats.duckweedMaterial = m3DuckweedTextures ? 'pbr-cool-sage-wet' : 'basic-fallback';
+  m3FoliageStats.duckweedLayers = 3; m3FoliageStats.duckweedTopLeaves = topCount;
+  m3FoliageStats.duckweedMotion = m3DuckweedTextures ? { waveDriven: true, idleMicro: true, bob: 0.62, shift: 2.3, topLayer: true } : null;
   if (visualCfg.grassDetail === 'extreme') ensureM3ExtremeGrass();
   applyM3GrassVisibility();
   console.info('[M3] circular fields', JSON.stringify(m3FoliageStats));
 }
-// The land bloom (user-selected type): lily of the valley — arching green stems,
+// The land bloom (user-selected type): single-stem white rose — original Blender high-poly.
 // hanging white bell blossoms with tiny gold stamens, broad basal leaves.
-function buildM3LandLily() {
-  const group = new THREE.Group(); group.name = 'M3_LAND_LILY_OF_THE_VALLEY';
-  const mats = [];
-  const reg = (m) => { m.transparent = true; mats.push({ mat: m, base: m.opacity }); return m; };
-  const stemMat = reg(new THREE.MeshBasicMaterial({ toneMapped: false })); stemMat.color.setRGB(0.10, 0.32, 0.17);
-  const leafMat = reg(new THREE.MeshBasicMaterial({ color: 0x3f7a55, vertexColors: true, side: THREE.DoubleSide, opacity: 0.94, toneMapped: false }));
-  const bellMat = reg(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, opacity: 0.97, toneMapped: false })); bellMat.color.setRGB(1.28, 1.26, 1.13);
-  const goldMat = reg(new THREE.MeshBasicMaterial({ toneMapped: false })); goldMat.color.setRGB(3.2, 1.85, 0.58);
-  const dummy = new THREE.Object3D();
-  // broad basal leaves
-  const leafGeo = makeM3PetalGeometry(0.39, 0.16, 0.64);
-  const leafInst = new THREE.InstancedMesh(leafGeo, leafMat, 5);
-  for (let i = 0; i < 5; i++) {
-    const sc = 0.86 + (i % 3) * 0.09;
-    dummy.position.set(0, 0.008, 0); dummy.rotation.set(0, i * Math.PI * 2 / 5 + 0.34, 0, 'YXZ');
-    dummy.scale.set(sc, sc, sc); dummy.updateMatrix(); leafInst.setMatrixAt(i, dummy.matrix);
-  }
-  leafInst.frustumCulled = false; group.add(leafInst);
-  // three arching flowering stems
-  const stems = [
-    { pts: [[0.01,0.03,0.00],[0.015,0.20,0.01],[0.08,0.36,-0.01],[0.19,0.47,-0.03],[0.30,0.49,-0.05]], ts: [0.58,0.70,0.82,0.93] },
-    { pts: [[-0.01,0.03,0.02],[-0.04,0.17,0.03],[-0.12,0.32,0.05],[-0.23,0.40,0.08],[-0.34,0.38,0.10]], ts: [0.60,0.76,0.90] },
-    { pts: [[0.00,0.03,-0.01],[-0.015,0.18,0.03],[-0.035,0.31,0.11],[-0.05,0.40,0.20],[-0.06,0.42,0.29]], ts: [0.62,0.78,0.92] },
-  ];
-  const bells = [];
-  for (const st of stems) {
-    const curve = new THREE.CatmullRomCurve3(st.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.011, 5, false), stemMat));
-    for (const t of st.ts) { const p = curve.getPoint(t); bells.push({ p, s: 0.92 + ((bells.length % 3) / 2) * 0.12 }); }
-  }
-  // hanging bell blossoms: lathed white bell, open mouth downward
-  const bellGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0.004, 0), new THREE.Vector2(0.015, -0.010), new THREE.Vector2(0.028, -0.030),
-    new THREE.Vector2(0.040, -0.052), new THREE.Vector2(0.058, -0.073), new THREE.Vector2(0.071, -0.083),
-    new THREE.Vector2(0.067, -0.091),
-  ], 12);
-  const bellInst = new THREE.InstancedMesh(bellGeo, bellMat, bells.length);
-  const stamenGeo = new THREE.SphereGeometry(0.012, 6, 5);
-  const stamenInst = new THREE.InstancedMesh(stamenGeo, goldMat, bells.length * 4);
-  for (let i = 0; i < bells.length; i++) {
-    const b = bells[i];
-    dummy.position.copy(b.p); dummy.rotation.set(0, 0, 0, 'YXZ'); dummy.scale.set(b.s, b.s, b.s); dummy.updateMatrix(); bellInst.setMatrixAt(i, dummy.matrix);
-    for (let j = 0; j < 3; j++) {
-      const a = j * Math.PI * 2 / 3 + 0.4;
-      dummy.position.set(b.p.x + Math.cos(a) * 0.020, b.p.y - 0.088 * b.s, b.p.z + Math.sin(a) * 0.020);
-      dummy.rotation.set(0, 0, 0, 'YXZ'); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); stamenInst.setMatrixAt(i * 4 + j, dummy.matrix);
-    }
-    dummy.position.set(b.p.x, b.p.y - 0.099 * b.s, b.p.z); dummy.scale.set(1.35, 1.35, 1.35); dummy.updateMatrix(); stamenInst.setMatrixAt(i * 4 + 3, dummy.matrix);
-  }
-  bellInst.frustumCulled = false; stamenInst.frustumCulled = false; group.add(bellInst); group.add(stamenInst);
-  // 16 detection samples: cluster centre + 3 points each on 5 spread bells (upper / belly / rim)
-  const centers = bells.map((b) => new THREE.Vector3(b.p.x, b.p.y - 0.045 * b.s, b.p.z));
-  const centre = new THREE.Vector3(); for (const c of centers) centre.add(c); centre.multiplyScalar(1 / centers.length);
-  const samples = [centre.clone()];
-  for (const idx of [0, 2, 4, 6, 8]) {
-    const b = bells[idx];
-    samples.push(new THREE.Vector3(b.p.x, b.p.y - 0.012, b.p.z));
-    samples.push(new THREE.Vector3(b.p.x, b.p.y - 0.046, b.p.z));
-    samples.push(new THREE.Vector3(b.p.x, b.p.y - 0.084 * b.s, b.p.z));
-  }
-  return { group, mats, samples, centre };
-}
 function setupM3() {
   m3RevealScene = new THREE.Scene();
   // The M3 reveal scene is a separate LCD-only scene. Give it the main PMREM
@@ -1335,6 +1519,7 @@ function setupM3() {
   // ── water lotus: unchanged silhouette (white petals + gold stamens), unique materials for fade ──
   {
     const flower = new THREE.Group(); flower.name = 'M3_FIRST_BLOOM_LOTUS'; flower.position.copy(M3_FLOWER_POS); flower.scale.setScalar(1.32);
+    flower.visible = M3_FLOWER_IDS.includes('lotus'); // retired old flower; kept only as latent asset for future random sites
     const petalMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.97, depthWrite: true, toneMapped: false });
     const goldMat = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, opacity: 1 }); goldMat.color.setRGB(3.3, 1.95, 0.62);
     const outerGeo = makeM3PetalGeometry(0.47, 0.29, 0.58), innerGeo = makeM3PetalGeometry(0.33, 0.18, 0.82);
@@ -1355,16 +1540,14 @@ function setupM3() {
     for (let i = 0; i < 6; i++) { const a = i * Math.PI * 2 / 6 + Math.PI / 6; samples.push(new THREE.Vector3(Math.cos(a) * 0.28, 0.31, Math.sin(a) * 0.28)); }
     m3FlowerSamplesLocal.lotus = samples;
   }
-  // ── land lily of the valley at the NORTH platform ──
-  {
-    const built = buildM3LandLily();
-    built.group.position.copy(M3_LAND_FLOWER_POS); built.group.scale.setScalar(1.1); // user 2027-01-01 21:30: final 1.1× tiny lily; own 0.020 photo gate
-    const glowMat = new THREE.SpriteMaterial({ map: m3GlowTexture, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, toneMapped: false });
-    glowMat.color.setRGB(1.4, 1.1, 0.66);
-    const glow = new THREE.Sprite(glowMat); glow.position.copy(built.centre); glow.scale.set(1.05, 1.05, 1); built.group.add(glow);
-    m3FlowerVisuals.land = { group: built.group, glow, glowBase: 0.42, glowScale: 1.05, mats: built.mats };
-    m3RevealScene.add(built.group);
-    m3FlowerSamplesLocal.land = built.samples;
+  // ── land white rose: new original Blender high-poly model (old lily removed) ──
+  if (m3FlowerUltraAssets && m3FlowerUltraAssets.roseStandard) {
+    const rose = buildM3RoseVisual(m3FlowerUltraAssets.roseStandard);
+    if (rose) {
+      m3FlowerVisuals.land = rose;
+      m3RevealScene.add(rose.group);
+      m3FlowerSamplesLocal.land = rose.samples;
+    }
   }
   m3FlowerSets = { standard: { visuals: m3FlowerVisuals, samples: m3FlowerSamplesLocal } };
   if (m3FlowerUltraAssets) {
@@ -1382,6 +1565,27 @@ function setupM3() {
 // PBR materials are created per flower so opacity fades remain independent. The
 // game-state samples stay the 16 standard points for both detail sets, so detail
 // switching cannot change photo scoring or saved run progress.
+function buildM3RoseVisual(src) {
+  const A = m3FlowerUltraAssets;
+  if (!src || !A || !A.meta || !A.meta.rose) return null;
+  src.position.copy(M3_LAND_FLOWER_POS); src.scale.setScalar(1.0);
+  const materials = {};
+  src.traverse((o) => {
+    if (!o.isMesh) return;
+    const n = (o.material && o.material.name) || '';
+    const kind = n.includes('GOLD') ? 'gold' : (n.includes('PETAL') ? 'petal' : 'green');
+    if (!materials[kind]) materials[kind] = m3UltraMaterial('rose', kind);
+    o.material = materials[kind]; o.frustumCulled = false;
+  });
+  const mats = Object.values(materials).map((mat) => ({ mat, base: mat.opacity }));
+  const c = A.meta.rose.center;
+  const glowMat = new THREE.SpriteMaterial({ map: m3GlowTexture, transparent: true, opacity: 0.30, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, toneMapped: false });
+  glowMat.color.setRGB(1.26, 1.02, 0.62);
+  const glow = new THREE.Sprite(glowMat); glow.position.set(c[0], c[1], c[2]); glow.scale.set(1.05, 1.05, 1);
+  src.add(glow);
+  return { group: src, glow, glowBase: 0.30, glowScale: 1.05, mats,
+    samples: A.meta.rose.samples.map((v) => new THREE.Vector3(v[0], v[1], v[2])) };
+}
 function m3UltraMaterial(id, kind) {
   const tx = m3FlowerUltraAssets.textures;
   if (kind === 'gold') {
@@ -1402,8 +1606,8 @@ function m3UltraMaterial(id, kind) {
   }
   const isLotus = kind === 'petal';
   return new THREE.MeshPhysicalMaterial({
-    map: isLotus ? tx.lotusAlbedo : tx.lilyAlbedo,
-    normalMap: isLotus ? tx.lotusNormal : tx.lilyNormal,
+    map: tx.lotusAlbedo, // white petal maps are shared by lotus and rose petals
+    normalMap: tx.lotusNormal,
     normalScale: new THREE.Vector2(0.65, 0.65),
     roughness: 0.37, metalness: 0, clearcoat: 0.15, clearcoatRoughness: 0.38, sheen: 0.5,
     sheenColor: new THREE.Color(0xfff3d7), sheenRoughness: 0.58, side: THREE.DoubleSide, transparent: true, opacity: 0.965,
@@ -1414,8 +1618,8 @@ function m3UltraMaterial(id, kind) {
 function buildM3UltraFlowerSet() {
   const A = m3FlowerUltraAssets; if (!A) return null;
   const visuals = {};
-  for (const id of M3_FLOWER_IDS) {
-    const group = id === 'lotus' ? A.lotus : A.lily;
+  for (const id of ['lotus']) {
+    const group = A.lotus;
     if (!group) return null;
     group.position.copy(id === 'lotus' ? M3_FLOWER_POS : M3_LAND_FLOWER_POS);
     group.scale.setScalar(id === 'lotus' ? 1.32 : 1.1);
@@ -1423,7 +1627,7 @@ function buildM3UltraFlowerSet() {
     group.traverse((o) => {
       if (!o.isMesh) return;
       const srcName = (o.material && o.material.name) || '';
-      const kind = srcName.includes('GOLD') ? 'gold' : (srcName.includes('BELL') ? 'bell' : (srcName.includes('PETAL') ? 'petal' : 'green'));
+      const kind = srcName.includes('GOLD') ? 'gold' : (srcName.includes('PETAL') ? 'petal' : 'green');
       if (!materials[kind]) materials[kind] = m3UltraMaterial(id, kind);
       o.material = materials[kind];
       o.frustumCulled = false;
@@ -1436,11 +1640,6 @@ function buildM3UltraFlowerSet() {
     glowMat.color.setRGB(...(id === 'lotus' ? [1.36, 1.13, 0.70] : [1.26, 1.02, 0.62]));
     const glow = new THREE.Sprite(glowMat);
     glow.position.set(0, 0.19, 0);
-    if (id === 'land') {
-      const c = A.meta && A.meta.lily && A.meta.lily.center;
-      if (c) glow.position.set(c[0], c[1], c[2]);
-      else glow.position.copy(m3FlowerSets.standard.samples.land[0]);
-    }
     const gs = id === 'lotus' ? 1.45 : 1.05;
     glow.scale.set(gs, gs, 1);
     group.add(glow);
@@ -1448,6 +1647,7 @@ function buildM3UltraFlowerSet() {
     m3RevealScene.add(group);
     visuals[id] = { group, glow, glowBase: id === 'lotus' ? 0.42 : 0.30, glowScale: gs, mats };
   }
+  visuals.land = m3FlowerSets.standard.visuals.land;
   return { visuals, samples: {
     lotus: m3FlowerSets.standard.samples.lotus.slice(),
     land: m3FlowerSets.standard.samples.land.slice(),
@@ -1481,21 +1681,60 @@ function setM3FlowerDetail(detail) {
 function hdr(hex, mult) { return new THREE.Color(hex).multiplyScalar(mult); }
 const ENV_MULT = 0.68;
 
+// m4-04: visual tiers. Tiles are physical materials only so EXTREME can add a thin
+// dielectric glaze. In HIGH/BALANCED/PERF clearcoat stays 0, no micro-normal is bound,
+// roughness is the original 1.0 multiplier -> those three tiers keep their old look.
+// The user picked "釉面微湿光" (glazed damp sheen), NOT heavy wetness/aging: thin
+// clearcoat (.10–.32), only -4..-12% roughness, shallow micro-normal (.07–.17).
+const EXTREME_TILE_FINISH = Object.freeze({
+  M_Tile_Lilac_Rose:       { clearcoat: 0.24, clearcoatRoughness: 0.31, roughnessScale: 0.90, micro: 0.13 },
+  M_Tile_Butter_Yellow:    { clearcoat: 0.24, clearcoatRoughness: 0.31, roughnessScale: 0.90, micro: 0.13 },
+  M_Tile_Ceiling_IceBlue:  { clearcoat: 0.10, clearcoatRoughness: 0.40, roughnessScale: 0.96, micro: 0.07 },
+  M_Tile_Deck_FrostedBlue: { clearcoat: 0.20, clearcoatRoughness: 0.33, roughnessScale: 0.92, micro: 0.11 },
+  M_Tile_Deep_Teal:        { clearcoat: 0.28, clearcoatRoughness: 0.30, roughnessScale: 0.88, micro: 0.15 },
+  M_Tile_Night_Indigo:     { clearcoat: 0.18, clearcoatRoughness: 0.34, roughnessScale: 0.93, micro: 0.11 },
+  M_Tile_PaleBlue_Border:  { clearcoat: 0.20, clearcoatRoughness: 0.32, roughnessScale: 0.92, micro: 0.11 },
+  M_Tile_Rose_Coping:      { clearcoat: 0.18, clearcoatRoughness: 0.34, roughnessScale: 0.93, micro: 0.10 },
+  M_Tile_Pool_Blue_Mosaic: { clearcoat: 0.32, clearcoatRoughness: 0.28, roughnessScale: 0.88, micro: 0.17 },
+  M_Tile_PoolSteps_Butter: { clearcoat: 0.24, clearcoatRoughness: 0.30, roughnessScale: 0.90, micro: 0.13 },
+  M_Tile_Gallery_Frost:    { clearcoat: 0.22, clearcoatRoughness: 0.32, roughnessScale: 0.91, micro: 0.12 },
+  M_Tile_Gallery_TealMosaic: { clearcoat: 0.26, clearcoatRoughness: 0.30, roughnessScale: 0.90, micro: 0.14 },
+});
+const tileFinishStats = { active: false, count: 0, meanClearcoat: 0 };
 function tileMaterial(fam, opts = {}) {
   const t = tileTex[fam];
-  const m = new THREE.MeshStandardMaterial({
+  const m = new THREE.MeshPhysicalMaterial({
     map: t.albedo, normalMap: t.normal, roughnessMap: t.rough,
     roughness: 1.0, metalness: 0.0,
+    clearcoat: 0.0, clearcoatRoughness: 0.35,
     color: opts.color !== undefined ? opts.color : 0xffffff,
     envMapIntensity: (opts.env !== undefined ? opts.env : 0.75) * ENV_MULT,
     normalScale: new THREE.Vector2(opts.normal !== undefined ? opts.normal : 0.72, opts.normal !== undefined ? opts.normal : 0.72),
   });
+  m.userData.tileFinishBase = { roughness: m.roughness, clearcoatRoughness: m.clearcoatRoughness };
   if (opts.emissive) {
     m.emissiveMap = tileTex.caustic;
     m.emissive = new THREE.Color(opts.emissiveColor || 0xffffff);
     m.emissiveIntensity = opts.emissiveIntensity !== undefined ? opts.emissiveIntensity : 0.82;
   }
   return m;
+}
+function applyExtremeTileFinish(ex) {
+  let count = 0, ccSum = 0;
+  for (const [name, m] of Object.entries(MATS)) {
+    const p = EXTREME_TILE_FINISH[name];
+    if (!m || !p || !m.userData.tileFinishBase) continue;
+    const base = m.userData.tileFinishBase;
+    const cc = ex ? p.clearcoat : 0.0;
+    if (m.clearcoat !== cc) { m.clearcoat = cc; m.needsUpdate = true; }
+    m.clearcoatRoughness = ex ? p.clearcoatRoughness : base.clearcoatRoughness;
+    const map = ex ? glazeMicroNormal : null;
+    if (m.clearcoatNormalMap !== map) { m.clearcoatNormalMap = map; m.needsUpdate = true; }
+    m.clearcoatNormalScale.set(ex ? p.micro : 0.0, ex ? p.micro : 0.0);
+    m.roughness = ex ? base.roughness * p.roughnessScale : base.roughness;
+    if (ex) { count++; ccSum += cc; }
+  }
+  tileFinishStats.active = !!ex; tileFinishStats.count = count; tileFinishStats.meanClearcoat = count ? ccSum / count : 0;
 }
 
 function createMaterials() {
@@ -1570,7 +1809,7 @@ function createMaterials() {
     o.frustumCulled = true;
     o.matrixAutoUpdate = false;
     o.updateMatrix();
-    o.castShadow = false; o.receiveShadow = false;
+    o.castShadow = !!mat && !mat.transparent; o.receiveShadow = true;
   });
   if (missing.length) console.warn('[WALK] materials missing for:', missing);
   scene.add(gltf.scene);
@@ -1582,6 +1821,10 @@ function setupLights() {
   scene.add(hemiLight);
   keyLight = new THREE.DirectionalLight(0xd7e2dc, 0.16);
   keyLight.position.set(-4.0, 9.5, 4.0);
+  keyLight.castShadow = false;
+  keyLight.shadow.mapSize.set(4096, 4096);
+  { const sc = keyLight.shadow.camera; sc.left = -24; sc.right = 24; sc.top = 28; sc.bottom = -28; sc.near = 0.5; sc.far = 52; sc.updateProjectionMatrix(); }
+  keyLight.shadow.bias = -0.00035; keyLight.shadow.normalBias = 0.055;
   scene.add(keyLight);
   scene.add(keyLight.target);
   wellLights = [];
@@ -1601,13 +1844,37 @@ function setupLights() {
     l.position.set(0, 2.55, z);
     scene.add(l); galleryLights.push(l);
   }
+  m4HallLights = [];
+  for (const [hx, hz] of [[-10.0, -65.0], [10.0, -65.0], [-10.0, -86.0], [10.0, -86.0]]) {
+    const l = new THREE.PointLight(0xcfe4d8, 26.0, 30.0, 2.0);
+    l.position.set(hx, 4.8, hz); scene.add(l); m4HallLights.push(l);
+  }
   applyLightBudget();
+}
+function applyVertexAOTier(ex) {
+  if (!vertexAOStats.available) { vertexAOStats.active = false; return 0; }
+  let colored = 0;
+  for (const [name, m] of Object.entries(MATS)) {
+    if (!m || name.includes('M_Emit_')) continue;
+    const want = !!ex;
+    if (!!m.vertexColors !== want) { m.vertexColors = want; m.needsUpdate = true; }
+    if (want) colored++;
+  }
+  vertexAOStats.active = !!ex; vertexAOStats.coloredMaterials = colored;
+  return colored;
 }
 function applyLightBudget() {
   const n = CFG[state.quality].lights;
   for (let i = 0; i < wellLights.length; i++) wellLights[i].visible = i < n;
   const g = CFG[state.quality].galleryLights || 0;
   for (let i = 0; i < galleryLights.length; i++) galleryLights[i].visible = i < g;
+  const ex = state.quality === 'extreme';
+  if (keyLight) { keyLight.castShadow = ex; keyLight.intensity = ex ? 0.68 : 0.16; }
+  if (hemiLight) hemiLight.intensity = ex ? 0.34 : 0.44;
+  for (const l of m4HallLights) l.visible = state.quality !== 'perf';
+  applyWaveTierUniforms();
+  applyVertexAOTier(ex);
+  applyExtremeTileFinish(ex);
 }
 function countVisibleLights() {
   return wellLights.filter((l) => l.visible).length + galleryLights.filter((l) => l.visible).length;
@@ -1813,6 +2080,10 @@ function setupWater() {
     // xy = wake origin, zw = normalized movement direction; strength smoothes in/out in JS
     uWake: { value: new THREE.Vector4(0, 0, 0, -1) },
     uWakeStrength: { value: 0 },
+    // EXTREME wave-equation height field (R32F DataTexture), sampled in world XZ.
+    tWave: { value: null }, uSimWaves: { value: 0 }, uWaveSlope: { value: 0 }, uWaveGlint: { value: 0 },
+    uWaveOrigin: { value: new THREE.Vector2(-10.35, -52.2) }, uWaveInvDx: { value: 10 },
+    uWaveSize: { value: new THREE.Vector2(1, 1) },
   };
   const vertex = `
       uniform mat4 uTextureMatrix;
@@ -1831,6 +2102,9 @@ function setupWater() {
       uniform vec4 uRippleDirs[${RIPPLE_SLOTS}];
       uniform vec4 uWake;
       uniform float uWakeStrength;
+      uniform sampler2D tWave;
+      uniform float uSimWaves, uWaveInvDx, uWaveSlope, uWaveGlint;
+      uniform vec2 uWaveOrigin, uWaveSize;
       uniform vec3 uDeepColor, uTint;
       varying vec4 vRefl; varying vec3 vWorld;
       void main() {
@@ -1845,6 +2119,8 @@ function setupWater() {
         // without turning; a smooth 1.05 s tail fade + attack; 8 slots keep old steps
         // alive through their fade instead of being overwritten while still visible.
         float rippleGlint = 0.0;
+        float crest = 0.0;
+        float analytic = 1.0 - uSimWaves;
         for (int i = 0; i < ${RIPPLE_SLOTS}; i++) {
           vec4 rp = uRipples[i];
           float age = uTime - rp.z;
@@ -1868,8 +2144,8 @@ function setupWater() {
             float env = exp(-age * ${RIPPLE_DECAY}) * attack * tail * (1.0 - smoothstep(0.0, band, abs(rr - front)));
             float wave = sin((rr - front) * 32.0) + 0.32 * sin((rr - front) * 56.0 + 1.7 + rd.z * 0.25);
             float dirW = 0.72 + 0.28 * ca;
-            slope += u * (wave * env * rp.w * 0.95 * dirW);
-            rippleGlint += max(wave, 0.0) * env * rp.w * dirW;
+            slope += u * (wave * env * rp.w * 0.95 * dirW) * analytic;
+            rippleGlint += max(wave, 0.0) * env * rp.w * dirW * analytic;
           }
         }
         // Continuous wake while wading: two curved V arms trailing behind the actual
@@ -1885,7 +2161,7 @@ function setupWater() {
           float behind = max(-al, 0.0);
           float ahead = max(al, 0.0);
           float endFade = 1.0 - smoothstep(2.05, 2.95, behind);
-          float wAmt = uWakeStrength * endFade;
+          float wAmt = uWakeStrength * endFade * analytic;
           // trailing V arms
           float arm = 0.10 + behind * 0.27;
           float armD = abs(si) - arm;
@@ -1910,6 +2186,20 @@ function setupWater() {
           slope += wp * sign(si) * (bowWave * bowEnv * 0.24);
           rippleGlint += max(bowWave, 0.0) * bowEnv * 0.16;
         }
+        if (uSimWaves > 0.5) {
+          vec2 wt = (vWorld.xz - uWaveOrigin) * uWaveInvDx + 0.5;
+          vec2 wuv = wt / uWaveSize;
+          vec2 we = 1.0 / uWaveSize;
+          float hC = texture2D(tWave, wuv).r;
+          float hL = texture2D(tWave, wuv - vec2(we.x, 0.0)).r;
+          float hR = texture2D(tWave, wuv + vec2(we.x, 0.0)).r;
+          float hD = texture2D(tWave, wuv - vec2(0.0, we.y)).r;
+          float hU = texture2D(tWave, wuv + vec2(0.0, we.y)).r;
+          vec2 wg = vec2(hR - hL, hU - hD);
+          slope += wg * uWaveSlope;
+          crest = smoothstep(0.004, 0.032, hC) * smoothstep(0.0015, 0.022, length(wg));
+          rippleGlint += max(hC, 0.0) * uWaveGlint + crest * 2.4;
+        }
         vec3 N = normalize(vec3(slope.x, 1.0, slope.y));
         vec3 V = normalize(cameraPosition - vWorld);
         float ndv = clamp(dot(N, V), 0.001, 1.0);
@@ -1928,6 +2218,7 @@ function setupWater() {
         // Energy-conserving air/water interface: reflected part + absorbed/scattered body.
         vec3 col = (fres * refl + (1.0 - fres) * (1.0 - trans) * scatter) / alpha;
         col += vec3(0.50, 0.68, 0.62) * (rippleGlint * 0.022 / max(alpha, 0.20));
+        if (uSimWaves > 0.5) col += vec3(0.78, 0.88, 0.83) * (crest * 0.12 / max(alpha, 0.20));
         if (uDebug > 0.5) { col = refl; alpha = 0.97; }
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
@@ -2081,6 +2372,118 @@ function setupWadingGeometry() {
   wadingFloorMesh = m;
 }
 
+// ── EXTREME wave equation field ─────────────────────────────────────────────
+// A damped 2-D wave grid covers the three main pools plus both gallery channels.
+// Only water cells are active; wall/obstacle neighbours behave as a rigid
+// reflecting boundary (Neumann ∂h/∂n = 0), which is what makes a paddle wave
+// bounce back. The water shader samples the gradient field instead of the old
+// analytic, non-reflecting ripple rings while EXTREME is active.
+function setupWaveSimulation() {
+  const x0 = -10.35, x1 = 10.35, z0 = -52.20, z1 = 20.65, dx = 0.1;
+  const w = Math.round((x1 - x0) / dx) + 1, h = Math.round((z1 - z0) / dx) + 1;
+  const n = w * h;
+  const active = new Uint8Array(n), cur = new Float32Array(n), prev = new Float32Array(n), next = new Float32Array(n);
+  const activeIdx = []; let obstacleCells = 0;
+  const gx0 = 0.655, gx1 = GALLERY.x - 0.02;
+  for (let j = 0; j < h; j++) {
+    const z = z0 + j * dx;
+    for (let i = 0; i < w; i++) {
+      const x = x0 + i * dx;
+      let inside = false;
+      for (const p of POOLS) if (Math.abs(x - p.x) <= p.hw - 0.055 && Math.abs(z - p.z) <= p.hd - 0.055) { inside = true; break; }
+      if (!inside && z > GALLERY.z0 + 0.09 && z < GALLERY.z1 - 0.09 && Math.abs(x) > gx0 + 0.055 && Math.abs(x) < gx1 - 0.055) inside = true;
+      if (!inside) continue;
+      let blocked = false;
+      for (const c of COLLIDERS) if (x > c.x0 - 0.025 && x < c.x1 + 0.025 && z > c.z0 - 0.025 && z < c.z1 + 0.025) { blocked = true; break; }
+      if (blocked) { obstacleCells++; continue; }
+      const idx = j * w + i; active[idx] = 1; activeIdx.push(idx);
+    }
+  }
+  waveTex = new THREE.DataTexture(cur, w, h, THREE.RedFormat, THREE.FloatType);
+  const linearFloat = renderer.extensions.has('OES_texture_float_linear');
+  waveTex.minFilter = waveTex.magFilter = linearFloat ? THREE.LinearFilter : THREE.NearestFilter;
+  waveTex.wrapS = waveTex.wrapT = THREE.ClampToEdgeWrapping;
+  waveTex.generateMipmaps = false; waveTex.needsUpdate = true;
+  waveSim = { x0, z0, dx, w, h, active, cur, prev, next, activeIdx, obstacleCells, linearFloat,
+    stats: { impulses: 0, steps: 0, energy: 0, maxAbs: 0, wallContacts: 0, lastImpulse: null } };
+  if (waterMats) for (const mat of waterMats) {
+    mat.uniforms.tWave.value = waveTex;
+    mat.uniforms.uWaveOrigin.value.set(x0, z0);
+    mat.uniforms.uWaveInvDx.value = 1 / dx;
+    mat.uniforms.uWaveSize.value.set(w, h);
+  }
+  applyWaveTierUniforms();
+}
+function resetWaveSimulation() {
+  if (!waveSim) return;
+  waveSim.cur.fill(0); waveSim.prev.fill(0); waveSim.next.fill(0);
+  waveSim.stats = { impulses: 0, steps: 0, energy: 0, maxAbs: 0, wallContacts: 0, lastImpulse: null };
+  waveClock = 0; waveAccumulator = 0;
+  if (waveTex) { waveTex.image.data = waveSim.cur; waveTex.needsUpdate = true; }
+}
+function applyWaveTierUniforms() {
+  if (!waterMat) return;
+  const ex = state.quality === 'extreme' && !!waveSim;
+  waterMat.uniforms.uSimWaves.value = ex ? 1 : 0;
+  waterMat.uniforms.uWaveSlope.value = ex ? 3.4 : 0;
+  waterMat.uniforms.uWaveGlint.value = ex ? 12.0 : 0;
+}
+function waveInjectImpulse(x, z, strength = 1) {
+  if (!waveSim) return 0;
+  const { x0, z0, dx, w, h, active, cur, stats } = waveSim;
+  const ci = Math.round((x - x0) / dx), cj = Math.round((z - z0) / dx);
+  const radius = 0.25, rc = Math.ceil(radius / dx);
+  let touched = 0;
+  const amp = Math.max(-0.16, Math.min(0.16, 0.034 * Number(strength || 1)));
+  for (let dj = -rc; dj <= rc; dj++) {
+    const j = cj + dj; if (j < 0 || j >= h - 1) continue;
+    for (let di = -rc; di <= rc; di++) {
+      const i = ci + di; if (i < 0 || i >= w) continue;
+      const idx = j * w + i; if (!active[idx]) continue;
+      const dd = ((i - (x - x0) / dx) ** 2 + (j - (z - z0) / dx) ** 2) * dx * dx;
+      if (dd > radius * radius) continue;
+      const v = amp * Math.exp(-dd / (radius * radius * 0.42));
+      cur[idx] = Math.max(-0.19, Math.min(0.19, cur[idx] + v));
+      touched++;
+    }
+  }
+  if (touched) {
+    stats.impulses++; stats.lastImpulse = { x: +x.toFixed(2), z: +z.toFixed(2), strength: +Number(strength || 1).toFixed(2), cells: touched };
+  }
+  return touched;
+}
+function waveStep() {
+  const S = waveSim; if (!S) return;
+  const { active, w, h, activeIdx, stats } = S;
+  const cur = S.cur, prev = S.prev, next = S.next;
+  const c2 = 0.0434; // (1.25 m/s * 1/60 s / 0.1 m)^2 — CFL≈0.21, stable for this grid.
+  const damp = 0.9975;
+  let energy = 0, maxAbs = 0, wallHit = 0;
+  for (let k = 0; k < activeIdx.length; k++) {
+    const idx = activeIdx[k]; const i = idx % w, j = (idx / w) | 0; const c = cur[idx];
+    let l = c, r = c, d = c, u = c, wall = false;
+    if (i > 0 && active[idx - 1]) l = cur[idx - 1]; else wall = true;
+    if (i < w - 1 && active[idx + 1]) r = cur[idx + 1]; else wall = true;
+    if (j > 0 && active[idx - w]) d = cur[idx - w]; else wall = true;
+    if (j < h - 1 && active[idx + w]) u = cur[idx + w]; else wall = true;
+    let v = (2 * c - prev[idx] + c2 * (l + r + d + u - 4 * c)) * damp;
+    if (v > 0.19) v = 0.19; else if (v < -0.19) v = -0.19;
+    next[idx] = v;
+    energy += v * v; const av = Math.abs(v); if (av > maxAbs) maxAbs = av;
+    if (wall && Math.abs(c) > 1e-4) wallHit++;
+  }
+  S.prev = cur; S.cur = next; S.next = prev;
+  if (waveTex) { waveTex.image.data = S.cur; waveTex.needsUpdate = true; }
+  stats.steps++; stats.energy = +energy.toFixed(6); stats.maxAbs = +maxAbs.toFixed(6); stats.wallContacts += wallHit;
+}
+function stepWaveSimulation(dt) {
+  if (!waveSim) return;
+  const STEP = 1 / 60;
+  waveAccumulator = Math.min(waveAccumulator + Math.min(Math.max(dt || 0, 0), 0.05), STEP * 3);
+  let did = 0;
+  while (waveAccumulator >= STEP && did < 3) { waveStep(); waveAccumulator -= STEP; waveClock += STEP; did++; }
+}
+
 function spawnRipple(x, z, strength = 1, kind = 'step', vx = 0, vz = 0) {
   if (!waterMat) return false;
   const arr = waterMat.uniforms.uRipples.value;
@@ -2100,6 +2503,7 @@ function spawnRipple(x, z, strength = 1, kind = 'step', vx = 0, vz = 0) {
     kind, x: +x.toFixed(2), z: +z.toFixed(2), strength: +strength.toFixed(2),
     at: +waterClock.toFixed(3), slot, dirX: +dx.toFixed(2), dirZ: +dz.toFixed(2), lobePhase: +phase.toFixed(2),
   };
+  if (waveSim && state.quality === 'extreme') waveInjectImpulse(x, z, clamp(strength, 0.12, 2.2));
   return true;
 }
 
@@ -2246,6 +2650,271 @@ function setupLensPost() {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), lensMat);
   quad.frustumCulled = false; quad.renderOrder = 1000;
   lensScene.add(quad);
+}
+
+// ── EXTREME tier: depth-reconstructed screen-space AO + SSR + contact shadows ──
+// Opt-in only. Reads the main scene depth at lensRT.depthTexture (seen through the
+// same camera as the colour), then writes one full-screen pass before the lens pass.
+// All occlusion/reflection rays are real steps through screen-space depth; they are
+// not a full BVH path tracer and cannot see geometry that is off-screen.
+function setupExtremePost() {
+  if (!lensRT) return;
+  lensRT.depthTexture = new THREE.DepthTexture(2, 2);
+  lensRT.depthTexture.type = THREE.UnsignedIntType;
+  extremeRT = new THREE.WebGLRenderTarget(2, 2, {
+    type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+  });
+  extremeRT.texture.generateMipmaps = false; extremeRT.texture.colorSpace = THREE.NoColorSpace;
+  extremeMat = new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false, toneMapped: false,
+    uniforms: {
+      tColor: { value: null }, tDepth: { value: null }, tAO: { value: null },
+      uProj: { value: new THREE.Matrix4() }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
+      uLightView: { value: new THREE.Vector3(0, 1, 0) }, uRes: { value: new THREE.Vector2(1, 1) },
+      uWaterY: { value: WATER_Y }, uAOStrength: { value: 1.05 }, uSSRStrength: { value: 0.55 }, uCSStrength: { value: 0.78 },
+    },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+    fragmentShader: `precision highp float;
+      uniform sampler2D tColor, tDepth, tAO;
+      uniform mat4 uProj, uInvProj, uCamWorld;
+      uniform vec3 uLightView;
+      uniform vec2 uRes;
+      uniform float uWaterY, uAOStrength, uSSRStrength, uCSStrength;
+      varying vec2 vUv;
+      float hash12(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      vec3 viewPos(vec2 uv, float d) {
+        vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+        return v.xyz / v.w;
+      }
+      vec3 safeViewPos(vec2 uv) { return viewPos(uv, texture2D(tDepth, uv).x); }
+      vec3 reconstructNormal(vec2 uv, vec3 P, float d) {
+        vec2 e = 1.0 / uRes;
+        vec3 pl = safeViewPos(clamp(uv - vec2(e.x, 0.0), vec2(0.0), vec2(1.0)));
+        vec3 pr = safeViewPos(clamp(uv + vec2(e.x, 0.0), vec2(0.0), vec2(1.0)));
+        vec3 pd = safeViewPos(clamp(uv - vec2(0.0, e.y), vec2(0.0), vec2(1.0)));
+        vec3 pu = safeViewPos(clamp(uv + vec2(0.0, e.y), vec2(0.0), vec2(1.0)));
+        vec3 dx = abs(pr.z - P.z) < abs(P.z - pl.z) ? pr - P : P - pl;
+        vec3 dy = abs(pu.z - P.z) < abs(P.z - pd.z) ? pu - P : P - pd;
+        vec3 n = normalize(cross(dx, dy));
+        if (n.z < 0.0) n = -n;
+        return n;
+      }
+      float ambientOcclusion(vec3 P, vec3 N, vec2 uv) {
+        vec3 T = normalize(abs(N.y) < 0.95 ? cross(N, vec3(0.0, 1.0, 0.0)) : vec3(1.0, 0.0, 0.0));
+        vec3 B = cross(N, T);
+        // Fixed golden-angle spiral (no per-pixel random rotation): smoothed enough to avoid
+        // the shimmering salt-and-pepper AO that random sampling produced at 1x.
+        float noise = 0.0;
+        float occ = 0.0;
+        for (int i = 0; i < 24; i++) {
+          float fi = float(i);
+          float r = sqrt((fi + 0.5) / 24.0);
+          float a = fi * 2.399963 + noise * 6.28318;
+          vec3 dir = normalize(T * cos(a) * r + B * sin(a) * r + N * sqrt(max(0.0, 1.0 - r * r)));
+          vec3 Q = P + dir * (0.16 + 1.46 * ((fi + 0.5) / 24.0));
+          vec4 c = uProj * vec4(Q, 1.0); if (c.w <= 0.0) continue;
+          vec2 suv = c.xy / c.w * 0.5 + 0.5;
+          if (suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0) continue;
+          float sd = texture2D(tDepth, suv).x; if (sd >= 0.99999) continue;
+          vec3 sp = viewPos(suv, sd);
+          float ld = length(sp - P);
+          vec3 dv = normalize(sp - P);
+          float ndl = clamp(dot(N, dv) + 0.25, 0.0, 1.0);
+          occ += ndl * (1.0 - smoothstep(1.10, 1.85, ld)) * smoothstep(0.035, 0.12, ld);
+        }
+        return clamp(1.0 - occ * uAOStrength * 0.086, 0.40, 1.0);
+      }
+      float contactShadow(vec3 P, vec3 N) {
+        float ndl = dot(N, uLightView); if (ndl <= 0.0) return 1.0;
+        float occ = 0.0, stepLen = 0.035, t = 0.025;
+        for (int i = 0; i < 28; i++) {
+          t += stepLen; stepLen += 0.012;
+          vec3 Q = P + uLightView * t;
+          vec4 c = uProj * vec4(Q, 1.0); if (c.w <= 0.0) break;
+          vec2 uv = c.xy / c.w * 0.5 + 0.5;
+          if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+          float sd = texture2D(tDepth, uv).x; if (sd >= 0.99999) continue;
+          vec3 sp = viewPos(uv, sd);
+          float qd = -Q.z, sdv = -sp.z;
+          if (qd > sdv + 0.025 && qd < sdv + 1.05) occ = max(occ, 1.0 - t / 4.6);
+        }
+        return 1.0 - occ * uCSStrength;
+      }
+      float traceReflection(vec3 P, vec3 N, out vec2 hitUV) {
+        vec3 R = reflect(normalize(P), N);
+        float t = 0.08;
+        for (int i = 0; i < 28; i++) {
+          t += 0.08 + 0.022 * float(i);
+          if (t > 5.0) break;
+          vec3 Q = P + R * t;
+          vec4 c = uProj * vec4(Q, 1.0); if (c.w <= 0.0) break;
+          vec2 uv = c.xy / c.w * 0.5 + 0.5;
+          if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+          float sd = texture2D(tDepth, uv).x; if (sd >= 0.99999) continue;
+          vec3 sp = viewPos(uv, sd);
+          float qd = -Q.z, sdv = -sp.z;
+          if (qd > sdv + 0.025 && qd < sdv + 0.38) {
+            hitUV = uv;
+            float confidence = 1.0 - abs(qd - sdv) / 0.38;
+            float distanceFade = 1.0 - smoothstep(2.5, 5.0, t);
+            return clamp(confidence * distanceFade, 0.0, 1.0) * 0.85;
+          }
+        }
+        hitUV = vec2(0.0);
+        return 0.0;
+      }
+      void main() {
+        float d = texture2D(tDepth, vUv).x;
+        vec3 color = texture2D(tColor, vUv).rgb;
+        if (d >= 0.99999) { gl_FragColor = vec4(color, 1.0); return; }
+        vec3 P = viewPos(vUv, d);
+        vec3 N = reconstructNormal(vUv, P, d);
+        vec3 wN = normalize(mat3(uCamWorld) * N);
+        vec3 wP = (uCamWorld * vec4(P, 1.0)).xyz;
+        bool water = abs(wP.y - uWaterY) < 0.055 && wN.y > 0.65;
+        // Continuous wetness mask (m4-02): no hard cut = no painted wet/dry ring.
+        // Main-hall pool surroundings fade over ~2m; flooded gallery is broad/soft;
+        // a small wet spill follows the central threshold ramp a little way into the
+        // dry rotunda, then fades to zero. SSR contribution is ALWAYS multiplied by
+        // wetMask; even very low values keep tracing so nothing pops at a threshold.
+        float wetMask = 0.0;
+        float zHall = smoothstep(-28.8, -25.5, wP.z); // 0 in gallery, 1 in the old main hall
+        float mCentral = (1.0 - smoothstep(3.0, 5.0, abs(wP.x))) * (1.0 - smoothstep(19.8, 22.5, abs(wP.z)));
+        float mSide = (1.0 - smoothstep(1.8, 3.5, abs(abs(wP.x) - 7.89))) * (1.0 - smoothstep(16.6, 19.0, abs(wP.z)));
+        wetMask = max(wetMask, max(mCentral, mSide) * zHall);
+        float galleryWet = (1.0 - smoothstep(3.8, 4.25, abs(wP.x))) * (1.0 - smoothstep(-28.8, -27.6, wP.z)) * smoothstep(-53.0, -51.8, wP.z);
+        wetMask = max(wetMask, galleryWet);
+        float spill = (1.0 - smoothstep(0.0, 2.4, -51.6 - wP.z)) * (1.0 - smoothstep(0.8, 2.6, abs(wP.x)));
+        wetMask = max(wetMask, clamp(spill, 0.0, 1.0));
+        bool wetUp = !water && wN.y > 0.42 && wetMask > 0.02;
+        vec2 hitUV = vec2(0.0);
+        float hit = wetUp ? traceReflection(P, N, hitUV) : 0.0;
+        if (hit > 0.0) {
+          float ndv = clamp(dot(N, normalize(-P)), 0.0, 1.0);
+          float fres = pow(1.0 - ndv, 3.0);
+          vec2 e = 1.0 / uRes;
+          vec3 rr = texture2D(tColor, hitUV).rgb;
+          rr += texture2D(tColor, hitUV + vec2(e.x, 0.0)).rgb + texture2D(tColor, hitUV - vec2(e.x, 0.0)).rgb
+              + texture2D(tColor, hitUV + vec2(0.0, e.y)).rgb + texture2D(tColor, hitUV - vec2(0.0, e.y)).rgb;
+          rr /= 5.0; // 5-tap soft reflection colour (no temporal storage)
+          float edge = smoothstep(0.0, 0.11, hitUV.x) * smoothstep(1.0, 0.89, hitUV.x) * smoothstep(0.0, 0.11, hitUV.y) * smoothstep(1.0, 0.89, hitUV.y);
+          color = mix(color, rr, clamp(uSSRStrength * hit * edge * wetMask * (0.10 + 0.68 * fres), 0.0, 0.52));
+        }
+        // m3-17 plan A: screen-space AO, temporal AO history and contact shadows are
+        // intentionally removed. Static occlusion is baked into geometry vertex colours
+        // (world space); direct shadows come from the camera-independent 4096² shadow map.
+        gl_FragColor = vec4(max(color, 0.0), 1.0);
+      }`,
+  });
+  extremeScene = new THREE.Scene();
+  extremeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), extremeMat);
+  quad.frustumCulled = false; extremeScene.add(quad);
+  extremeQuad = quad;
+  extremeAORead = new THREE.WebGLRenderTarget(2, 2, {
+    type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+  });
+  extremeAOWrite = extremeAORead.clone();
+  extremeAORead.texture.generateMipmaps = false; extremeAOWrite.texture.generateMipmaps = false;
+  extremeAORead.texture.colorSpace = THREE.NoColorSpace; extremeAOWrite.texture.colorSpace = THREE.NoColorSpace;
+  extremeAOMat = new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false, toneMapped: false,
+    uniforms: {
+      tDepth: { value: null }, tPrevAO: { value: null },
+      uProj: { value: new THREE.Matrix4() }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
+      uPrevView: { value: new THREE.Matrix4() }, uPrevViewProj: { value: new THREE.Matrix4() },
+      uRes: { value: new THREE.Vector2(1, 1) }, uHistoryValid: { value: 0 }, uAOStrength: { value: 1.05 },
+    },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+    fragmentShader: `precision highp float;
+      uniform sampler2D tDepth, tPrevAO;
+      uniform mat4 uProj, uInvProj, uCamWorld, uPrevView, uPrevViewProj;
+      uniform vec2 uRes;
+      uniform float uHistoryValid, uAOStrength;
+      varying vec2 vUv;
+      vec3 viewPos(vec2 uv, float d) { vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return v.xyz / v.w; }
+      vec3 safeViewPos(vec2 uv) { return viewPos(uv, texture2D(tDepth, uv).x); }
+      vec3 reconstructNormal(vec2 uv, vec3 P) {
+        vec2 e = 1.0 / uRes;
+        vec3 pl = safeViewPos(clamp(uv - vec2(e.x, 0.0), vec2(0.0), vec2(1.0)));
+        vec3 pr = safeViewPos(clamp(uv + vec2(e.x, 0.0), vec2(0.0), vec2(1.0)));
+        vec3 pd = safeViewPos(clamp(uv - vec2(0.0, e.y), vec2(0.0), vec2(1.0)));
+        vec3 pu = safeViewPos(clamp(uv + vec2(0.0, e.y), vec2(0.0), vec2(1.0)));
+        vec3 dx = abs(pr.z - P.z) < abs(P.z - pl.z) ? pr - P : P - pl;
+        vec3 dy = abs(pu.z - P.z) < abs(P.z - pd.z) ? pu - P : P - pd;
+        vec3 n = normalize(cross(dx, dy)); if (n.z < 0.0) n = -n; return n;
+      }
+      float ambientOcclusion(vec3 P, vec3 N, vec2 uv) {
+        vec3 T = normalize(abs(N.y) < 0.95 ? cross(N, vec3(0.0, 1.0, 0.0)) : vec3(1.0, 0.0, 0.0));
+        vec3 B = cross(N, T);
+        float occ = 0.0;
+        for (int i = 0; i < 24; i++) {
+          float fi = float(i);
+          float r = sqrt((fi + 0.5) / 24.0);
+          float a = fi * 2.399963;
+          vec3 dir = normalize(T * cos(a) * r + B * sin(a) * r + N * sqrt(max(0.0, 1.0 - r * r)));
+          vec3 Q = P + dir * (0.16 + 1.46 * ((fi + 0.5) / 24.0));
+          vec4 c = uProj * vec4(Q, 1.0); if (c.w <= 0.0) continue;
+          vec2 suv = c.xy / c.w * 0.5 + 0.5;
+          if (suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0) continue;
+          float sd = texture2D(tDepth, suv).x; if (sd >= 0.99999) continue;
+          vec3 sp = viewPos(suv, sd);
+          float ld = length(sp - P);
+          vec3 dv = normalize(sp - P);
+          float ndl = clamp(dot(N, dv) + 0.25, 0.0, 1.0);
+          occ += ndl * (1.0 - smoothstep(1.10, 1.85, ld)) * smoothstep(0.035, 0.12, ld);
+        }
+        return clamp(1.0 - occ * uAOStrength * 0.086, 0.40, 1.0);
+      }
+      void main() {
+        float d = texture2D(tDepth, vUv).x;
+        float ao = 1.0, lin = 1000.0;
+        if (d < 0.99999) {
+          vec3 P = viewPos(vUv, d);
+          vec3 N = reconstructNormal(vUv, P);
+          ao = ambientOcclusion(P, N, vUv);
+          lin = -P.z;
+          if (uHistoryValid > 0.5) {
+            vec4 wp = uCamWorld * vec4(P, 1.0);
+            vec4 pc = uPrevViewProj * wp;
+            if (pc.w > 0.0001) {
+              vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
+              if (puv.x > 0.001 && puv.x < 0.999 && puv.y > 0.001 && puv.y < 0.999) {
+                vec4 h = texture2D(tPrevAO, puv);
+                float pdist = -(uPrevView * wp).z;
+                if (abs(pdist - h.g) < 0.055 * max(1.0, abs(pdist))) ao = mix(ao, h.r, 0.82);
+              }
+            }
+          }
+        }
+        gl_FragColor = vec4(ao, lin, 0.0, 1.0);
+      }`,
+  });
+}
+function applyExtremePost() {
+  if (state.quality !== 'extreme' || !extremeMat || !lensRT || !lensRT.depthTexture || !lensMat) return false;
+  const u = extremeMat.uniforms;
+  u.tColor.value = lensRT.texture; u.tDepth.value = lensRT.depthTexture;
+  u.uProj.value.copy(camera.projectionMatrix); u.uInvProj.value.copy(camera.projectionMatrixInverse);
+  u.uCamWorld.value.copy(camera.matrixWorld);
+  u.uRes.value.set(lensRT.width, lensRT.height);
+  if (keyLight) {
+    extremeLightDir.set(keyLight.position.x - keyLight.target.position.x, keyLight.position.y - keyLight.target.position.y, keyLight.position.z - keyLight.target.position.z).normalize();
+    extremeLightDir.transformDirection(camera.matrixWorldInverse);
+    u.uLightView.value.copy(extremeLightDir);
+  }
+  const prev = renderer.getRenderTarget();
+  // m3-17: no screen-space/history AO pass. EXTREME now uses baked world-space
+  // vertex AO (MATS.vertexColors) and the real 4096² directional shadow map.
+  // composite: SSR only (plus real baked AO / shadows already in the scene colour).
+  renderer.setRenderTarget(extremeRT);
+  renderer.render(extremeScene, extremeCam);
+  renderer.setRenderTarget(prev);
+  lensMat.uniforms.tScene.value = extremeRT.texture;
+  extremePasses++;
+  return true;
 }
 
 // ── M2 handheld digital-camera viewmodel / live-view ───────────────────────
@@ -2412,7 +3081,7 @@ function syncCameraScreen(now) {
     u.tView.value = camState.viewRT ? camState.viewRT.texture : null;
     u.uMediaAspect.value = camState.eyeAspect || 1.5;
   }
-  const finderVisible = state.mode === 'playing' && camState.progress > 0.18 && !black && !reviewing;
+  const finderVisible = state.mode === 'playing' && camState.progress > 0.18 && !black && !reviewing && !albumState.open && !albumState.opening;
   if (cameraFinder) cameraFinder.classList.toggle('visible', finderVisible);
   if (vfCount) vfCount.textContent = String(run.photoCount + 1).padStart(4, '0');
 }
@@ -2444,6 +3113,16 @@ function updateCameraScreenTracking() {
   }
 }
 
+function syncAlbumCameraFrame() {
+  if (!albumScreen) return;
+  const ir = camState.trackedImageRect || camState.imageRect;
+  if (!ir) return;
+  const iw = Math.max(1, window.innerWidth), ih = Math.max(1, window.innerHeight);
+  albumScreen.style.left = Math.max(0, Math.round(ir.left * iw)) + 'px';
+  albumScreen.style.top = Math.max(0, Math.round(ir.top * ih)) + 'px';
+  albumScreen.style.width = Math.max(1, Math.round(ir.width * iw)) + 'px';
+  albumScreen.style.height = Math.max(1, Math.round(ir.height * ih)) + 'px';
+}
 function syncCameraLensMask() {
   if (!bodycamLens) return;
   const ir = camState.trackedImageRect || camState.imageRect;
@@ -2735,9 +3414,10 @@ function albumKeyDown(e) {
   if (code === 'Enter' || code === 'NumpadEnter') { e.preventDefault(); downloadFocusedAlbumPhoto(); return; }
 }
 
-function openAlbum() {
-  if (albumState.open || m3Card.open || state.mode !== 'playing' || !camState.ready || !camState.wantRaised || camState.progress < 0.5) return false;
-  if (performance.now() < camState.reviewUntil) return false;  // wait for the current shutter review to finish
+function openAlbumNow() {
+  if (albumState.open || state.mode !== 'playing' || !camState.ready || m3Card.open) return false;
+  if (camState.progress < 0.99) return false;
+  albumState.opening = false;
   albumState.open = true;
   albumState.page = 0;
   albumState.focus = 0;
@@ -2753,15 +3433,31 @@ function openAlbum() {
   player.vx = 0; player.vz = 0;
   albumState.hadLock = document.pointerLockElement === canvas;
   albumScreen.classList.remove('hidden');
+  syncAlbumCameraFrame();
   renderAlbum();
+  if (cameraFinder) cameraFinder.classList.remove('visible');
   if (albumState.hadLock) { try { document.exitPointerLock(); } catch (err) { /* */ } }
   audio.ui('tick');
   return true;
 }
-
+function openAlbum() {
+  if (albumState.open) return true;
+  if (state.mode !== 'playing' || !camState.ready || m3Card.open) return false;
+  if (albumState.opening) return true;
+  // P is global while exploring: no raised-camera prerequisite. Cancel an in-flight
+  // review/capture check and auto-raise the camera; open only once the LCD is fully up.
+  camState.reviewUntil = -1e9; camState.captureQueued = false;
+  setCameraRaised(true);
+  clearKeys(); player.vx = 0; player.vz = 0; hideM3Notice();
+  if (camState.progress >= 0.999) return openAlbumNow();
+  albumState.opening = true;
+  syncGuideUI();
+  audio.ui('tick');
+  return true;
+}
 function closeAlbum(restore = true) {
   if (!albumState.open) return;
-  albumState.open = false;
+  albumState.open = false; albumState.opening = false;
   albumScreen.classList.add('hidden');
   if (albumState.toastTimer) { clearTimeout(albumState.toastTimer); albumState.toastTimer = 0; }
   albumToast.classList.remove('show', 'ok', 'error');
@@ -2889,6 +3585,10 @@ function applyResolution() {
   }
   if (camState.viewRT && (camState.viewRT.width !== canvas.width || camState.viewRT.height !== canvas.height)) {
     camState.viewRT.setSize(canvas.width, canvas.height);
+  }
+  if (extremeRT && (extremeRT.width !== canvas.width || extremeRT.height !== canvas.height)) extremeRT.setSize(canvas.width, canvas.height);
+  if (extremeAORead && (extremeAORead.width !== canvas.width || extremeAORead.height !== canvas.height)) {
+    extremeAORead.setSize(canvas.width, canvas.height); extremeAOWrite.setSize(canvas.width, canvas.height); extremeHistoryValid = false;
   }
   updateCameraViewProjection();
   resReadout.textContent = canvas.width + '×' + canvas.height;
@@ -3121,24 +3821,47 @@ function syncBindingUI() {
 }
 function syncGuideText() {
   if (!playGuide) return;
-  if (guideMoveKeys) guideMoveKeys.textContent = ['forward', 'left', 'back', 'right'].map((id) => keyLabelForCode(bindings[id])).join(' ');
-  if (guideCameraKey) guideCameraKey.textContent = keyLabelForCode(bindings.camera);
-  if (guideCameraVerb) guideCameraVerb.textContent = gameplayCfg.raiseMode === 'toggle' ? '按一下举镜' : '按住举镜';
-  if (guideShutterKey) guideShutterKey.textContent = keyLabelForCode(bindings.shutter);
-  if (guideAlbumKey) guideAlbumKey.textContent = keyLabelForCode(bindings.album);
-  const done = { move: !!guideState.moved, camera: !!guideState.camera, album: !!guideState.album };
+  if (touchState.enabled) {
+    if (guideMoveKeys) guideMoveKeys.textContent = '左摇杆';
+    if (guideCameraKey) guideCameraKey.textContent = '举镜';
+    if (guideCameraVerb) guideCameraVerb.textContent = '点按';
+    if (guideShutterKey) guideShutterKey.textContent = '快门';
+    if (guideShutterVerb) guideShutterVerb.textContent = '拍摄';
+    if (guideAlbumKey) guideAlbumKey.textContent = '相册';
+    if (guideAlbumVerb) guideAlbumVerb.textContent = '查看';
+    if (guideMenuKey) guideMenuKey.textContent = '菜单';
+    if (guideMenuVerb) guideMenuVerb.textContent = guideState.menuOpen ? '关闭' : '暂停';
+  } else {
+    if (guideMoveKeys) guideMoveKeys.textContent = ['forward', 'left', 'back', 'right'].map((id) => keyLabelForCode(bindings[id])).join(' ');
+    if (guideCameraKey) guideCameraKey.textContent = keyLabelForCode(bindings.camera);
+    if (guideCameraVerb) guideCameraVerb.textContent = gameplayCfg.raiseMode === 'toggle' ? '按一下举镜' : '按住举镜';
+    if (guideShutterKey) guideShutterKey.textContent = keyLabelForCode(bindings.shutter);
+    if (guideShutterVerb) guideShutterVerb.textContent = '快门';
+    if (guideAlbumKey) guideAlbumKey.textContent = keyLabelForCode(bindings.album);
+    if (guideAlbumVerb) guideAlbumVerb.textContent = '相册';
+    if (guideMenuKey) guideMenuKey.textContent = 'Esc';
+    if (guideMenuVerb) guideMenuVerb.textContent = guideState.menuOpen ? '关闭菜单' : '菜单';
+  }
+  const done = { move: !!guideState.moved, camera: !!guideState.camera, album: !!guideState.album, menu: !!guideState.menu };
   for (const key of Object.keys(guideSegEls)) guideSegEls[key].classList.toggle('done', !!done[key]);
 }
 function syncGuideUI() {
   if (!playGuide) return;
   syncGuideText();
-  const show = state.mode === 'playing' && run.active && !albumState.open && !m3Card.open && !guideState.complete;
+  const show = state.mode === 'playing' && run.active && !albumState.open && !albumState.opening && !m3Card.open && !guideState.complete;
   playGuide.classList.toggle('visible', show);
+  if (pauseGuideHint) pauseGuideHint.classList.toggle('visible', state.mode === 'paused' && guideState.menuOpen && !guideState.complete && !gameplayCfg.skipGuide);
   playGuide.setAttribute('aria-hidden', show ? 'false' : 'true');
-  playGuide.dataset.done = String((guideState.moved ? 1 : 0) + (guideState.camera ? 1 : 0) + (guideState.album ? 1 : 0));
+  playGuide.dataset.done = String((guideState.moved ? 1 : 0) + (guideState.camera ? 1 : 0) + (guideState.album ? 1 : 0) + (guideState.menu ? 1 : 0));
 }
 function resetGuideForRun() {
-  guideState.moved = false; guideState.camera = false; guideState.album = false; guideState.complete = !!gameplayCfg.skipGuide; guideState.distance = 0;
+  guideState.moved = false; guideState.camera = false; guideState.album = false; guideState.menu = false; guideState.menuOpen = false; guideState.complete = !!gameplayCfg.skipGuide; guideState.distance = 0;
+  syncGuideUI();
+}
+function guideMenuClosed() {
+  if (!guideState.menuOpen) return;
+  guideState.menuOpen = false;
+  guideMark('menu');
   syncGuideUI();
 }
 function guideMark(kind) {
@@ -3147,9 +3870,10 @@ function guideMark(kind) {
   if (kind === 'move' && !guideState.moved) { guideState.moved = true; changed = true; }
   else if (kind === 'camera' && !guideState.camera) { guideState.camera = true; changed = true; }
   else if (kind === 'album' && !guideState.album) { guideState.album = true; changed = true; }
+  else if (kind === 'menu' && !guideState.menu) { guideState.menu = true; changed = true; }
   if (!changed) return;
-  // User questionnaire: all three -> ticked, then the whole line fades out.
-  if (guideState.moved && guideState.camera && guideState.album) guideState.complete = true;
+  // Four basic moves: movement, camera, album, and open+close the menu.
+  if (guideState.moved && guideState.camera && guideState.album && guideState.menu) guideState.complete = true;
   syncGuideUI();
 }
 // ── M3 runtime: distance-gated LCD reveal, two-flower photo verdict, feedback ──
@@ -3168,7 +3892,7 @@ function showM3Notice(text, kind = '', ms = 3200) {
 // leaf · stem) plus the glow, so the reveal is a true soft fade instead of a pop.
 function syncM3Reveal(now = performance.now()) {
   m3GrassWindU.time.value = now * 0.001;
-  if (!m3FlowerVisuals.lotus) return;
+  if (!m3FlowerVisuals.land) return;
   for (let k = 0; k < M3_FLOWER_IDS.length; k++) {
     const id = M3_FLOWER_IDS[k], vis = m3FlowerVisuals[id]; if (!vis) continue;
     const f = m3FlowerVisibility[id] ?? 0;
@@ -3185,7 +3909,7 @@ function syncM3Reveal(now = performance.now()) {
 // LCD (centre on-screen, unoccluded, at least half-revealed) it stays visible for the
 // rest of this run — even after walking away. New runs reset both flags.
 function m3UpdateFlowerVisibility(now) {
-  if (!m3FlowerVisuals.lotus) return;
+  if (!m3FlowerVisuals.land) return;
   camera.updateMatrixWorld(true);
   for (const id of M3_FLOWER_IDS) {
     const vis = m3FlowerVisuals[id], samples = m3FlowerSamplesLocal[id];
@@ -3229,7 +3953,7 @@ function m3PointOccluded(point, distance) {
   for (let i = 0; i < COLLIDERS.length; i++) if (m3SegmentHitsBox(ax, az, bx, bz, COLLIDERS[i])) return true;
   return false;
 }
-function evaluateM3FlowerPhoto(variant = 'lotus') {
+function evaluateM3FlowerPhoto(variant = 'land') {
   const vis = m3FlowerVisuals[variant], samples = m3FlowerSamplesLocal[variant];
   if (!vis || !vis.group || !camera || !samples || !samples.length) return { success: false, reason: 'unavailable', variant };
   camera.updateMatrixWorld(true);
@@ -3275,7 +3999,7 @@ const M3_FAIL_TEXT = {
 };
 function handleM3PhotoCaptured(photo) {
   const ff = m3State.foundFlowers;
-  if (ff.lotus && ff.land) return;
+  if (M3_FLOWER_IDS.every((id) => ff[id])) return;
   // Evaluate only the flowers not yet recorded; both accept any order. A single photo
   // that somehow contains both unfound flowers can record both at once.
   const verdicts = [];
@@ -3285,12 +4009,12 @@ function handleM3PhotoCaptured(photo) {
   m3State.lastVerdict = { ...(wins[0] || verdicts[0]), at: Date.now(), verdicts: verdicts.map((v) => ({ ...v })) };
   if (wins.length) {
     for (const w of wins) { ff[w.variant] = true; m3State.seenFlowers[w.variant] = true; m3FlowerVisibility[w.variant] = 1; }
-    const complete = ff.lotus && ff.land;
+    let complete = true; for (const id of M3_FLOWER_IDS) if (!ff[id]) complete = false;
     m3State.flowerFound = complete;
-    m3State.objective = complete ? '第一幕完成 · 已记录两朵发光花' : '已记录 1/2 朵 · 还有一朵发光花';
-    const firstHint = ff.lotus ? '另一朵在北端的草里' : '另一朵藏在浮萍最密处';
-    const toastText = complete ? '已记录 · 发光花 2/2  /  第一幕完成' : `已记录 · 发光花 1/2 · ${firstHint}`;
-    const cardSub = complete ? '已记录 · 发光花 2/2 · 两朵发光花都已入册' : `已记录 · 发光花 1/2 · ${firstHint}`;
+    m3State.objective = complete ? '第一幕完成 · 已记录发光花' : '已记录一朵 · 还有未记录的花';
+    const firstHint = '圆厅中央的白色蔷薇';
+    const toastText = complete ? '已记录 · 发光花 1/1 / 第一幕完成' : '已记录 · 发光花';
+    const cardSub = complete ? '已记录 · 发光花 1/1 · 已入册' : firstHint;
     m3State.pendingSuccess = { photo, mode: gameplayCfg.flowerFeedback, at: camState.reviewUntil + 30, complete, toastText, cardSub };
     m3State.pendingFailure = null;
     audio.m3Found();
@@ -3309,7 +4033,7 @@ function openM3Card(photo, complete = false, subtitle = '') {
   m3Card.hadLock = document.pointerLockElement === canvas;
   if (m3CardImage) { m3CardImage.src = photo.dataUrl || ''; }
   if (m3CardTitle) m3CardTitle.textContent = complete ? '第一幕完成' : '已记录一朵发光花';
-  if (m3CardSub) m3CardSub.textContent = subtitle || (complete ? '已记录 · 发光花 2/2' : '已记录 · 发光花 1/2 · 还有一朵');
+  if (m3CardSub) m3CardSub.textContent = subtitle || (complete ? '已记录 · 第一幕完成' : '已记录 · 发光花');
   if (m3CardMeta) {
     const n = String(photo.index).padStart(4, '0');
     m3CardMeta.textContent = `胶片证据 #${n} · ${photo.width} × ${photo.height} · ${(albumDataUrlBytes(photo.dataUrl) / 1024).toFixed(1)} KB\n${albumDateTime(photo.at)}`;
@@ -3341,7 +4065,7 @@ function resetM3ForRun() {
   m3Card.hadLock = false;
   m3State.foundFlowers = { lotus: false, land: false };
   m3State.seenFlowers = { lotus: false, land: false };
-  m3State.flowerFound = false; m3State.objective = '寻找两朵发出光芒的花'; m3State.objectiveShown = false;
+  m3State.flowerFound = false; m3State.objective = '寻找圆厅中央的发光花'; m3State.objectiveShown = false;
   m3State.pendingSuccess = null; m3State.pendingFailure = null; m3State.lastVerdict = null;
   m3FlowerVisibility.lotus = 0; m3FlowerVisibility.land = 0;
   syncM3Reveal(performance.now());
@@ -3360,7 +4084,7 @@ function updateM3(dt, now) {
   }
   if (!m3State.objectiveShown) {
     m3State.objectiveShown = true;
-    showM3Notice('目标：用相机找到两朵发光的花', '', 3800);
+    showM3Notice('目标：用相机找到圆厅中央的发光花', '', 3800);
   }
   if (m3Card.open) return;
   m3UpdateFlowerVisibility(now);
@@ -3371,13 +4095,15 @@ function getM3State() {
     foundFlowers: { ...m3State.foundFlowers }, seenFlowers: { ...m3State.seenFlowers },
     visibility: { lotus: +(m3FlowerVisibility.lotus || 0).toFixed(3), land: +(m3FlowerVisibility.land || 0).toFixed(3) },
     visibilityRadius: M3_VISIBLE_RADIUS, visibilityFade: M3_VISIBLE_FADE, photoVisibilityMin: M3_VISIBLE_PHOTO_MIN,
-    flowerCount: Number(m3State.foundFlowers.lotus) + Number(m3State.foundFlowers.land), flowerTotal: 2,
+    flowerCount: M3_FLOWER_IDS.filter((id) => m3State.foundFlowers[id]).length, flowerTotal: M3_FLOWER_IDS.length,
+    flowerSites: M3_FLOWER_SITES.map((s) => ({ ...s })),
     flowerFound: !!m3State.flowerFound, objective: m3State.objective, feedbackMode: gameplayCfg.flowerFeedback,
     flowerDetail: m3ActiveFlowerDetail, flowerDetailRequested: visualCfg.flowerDetail,
     flowerDetailAvailable: { standard: true, ultra: !!(m3FlowerSets && m3FlowerSets.ultra) },
     grassDetail: effectiveM3GrassDetail(), grassDetailRequested: visualCfg.grassDetail,
     grassDetailAvailable: { standard: true, extreme: true },
     grassExtreme: m3ExtremeStats ? { ...m3ExtremeStats } : null,
+    grassHeight: { ...M3_GRASS_HEIGHT_BASELINE },
     notice: m3Notice && m3Notice.classList.contains('visible') ? m3Notice.textContent : '',
     cardOpen: !!m3Card.open, cardTitle: m3CardTitle && m3Card.open ? m3CardTitle.textContent : '',
     foliage: { ...m3FoliageStats }, lastVerdict: m3State.lastVerdict || null,
@@ -3482,6 +4208,7 @@ function setQuality(q, announce = true) {
   state.quality = q;
   state.scale = 1.0;
   applyLightBudget();
+  if (q === 'extreme') { resetWaveSimulation(); extremeHistoryValid = false; }
   pendingResolution = true;
   // Per questionnaire: switching a quality preset resets motion blur to that preset's default.
   visualCfg.quality = q;
@@ -3560,6 +4287,11 @@ function onKeyDown(e) {
     return;
   }
   if (albumState.open) { albumKeyDown(e); return; }
+  if (albumState.opening) {
+    e.preventDefault();
+    if (code === 'Escape' || code === bindings.album) { albumState.opening = false; setCameraRaised(false); syncGuideUI(); }
+    return;
+  }
   if (state.mode === 'playing') {
     // Retry AudioContext resume on any trusted gameplay key as well as the start click;
     // headless/autoplay timing can otherwise leave the first resume pending.
@@ -3576,6 +4308,7 @@ function onKeyDown(e) {
   }
   if (state.mode === 'paused') {
     if (e.repeat) return;
+    if (code === 'Escape' && visualScreen.classList.contains('hidden')) { resumePlay(); e.preventDefault(); return; }
     const action = actionForCode(code);
     if (action && action.id === 'mute') { audio.unlock(); toggleAudio(); syncAudioUi(); e.preventDefault(); return; }
     if (diagDetails && diagDetails.open && code === 'KeyR') { resetPlayer(); e.preventDefault(); }
@@ -3588,6 +4321,119 @@ function onKeyUp(e) {
 function clearKeys() { for (const k in keys) keys[k] = false; gameplayInputState.runToggled = false; }
 let touchLook = false;
 
+function detectTouchEnabled() {
+  const forced = new URLSearchParams(location.search).get('touch');
+  if (forced === '1') { touchState.override = true; return true; }
+  if (forced === '0') { touchState.override = true; return false; }
+  return matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && matchMedia('(hover: none)').matches);
+}
+function resetTouchStick() {
+  touchState.stickPointerId = null; touchState.stickX = 0; touchState.stickY = 0;
+  touchState.magnitude = 0; touchState.sprinting = false;
+  if (touchStickKnob) touchStickKnob.style.transform = 'translate(0px, 0px)';
+  if (touchStickBase) touchStickBase.classList.remove('sprinting');
+}
+function syncTouchUI() {
+  if (!touchUI) return;
+  const show = !!touchState.enabled && state.mode === 'playing' && run.active && !albumState.open && !albumState.opening && !m3Card.open && !keyCapture && !state.pointerLocked;
+  if (touchUI.classList.contains('active') !== show) {
+    touchUI.classList.toggle('active', show);
+    touchUI.setAttribute('aria-hidden', show ? 'false' : 'true');
+  }
+  if (!show && touchState.stickPointerId !== null) resetTouchStick();
+  const raised = !!camState.wantRaised;
+  if (touchCameraBtn) {
+    if (touchCameraBtn.getAttribute('aria-pressed') !== String(raised)) touchCameraBtn.setAttribute('aria-pressed', String(raised));
+    const label = raised ? '放下' : '举镜';
+    if (touchCameraBtn.textContent !== label) touchCameraBtn.textContent = label;
+    touchCameraBtn.disabled = !show;
+  }
+  if (touchShutterBtn) touchShutterBtn.disabled = !(show && raised && camState.progress > 0.5 && !camState.captureQueued);
+  const sprinting = show && touchState.stickPointerId !== null && touchState.sprinting;
+  if (touchStickBase) touchStickBase.classList.toggle('sprinting', sprinting);
+  if (touchSprintHint) touchSprintHint.setAttribute('aria-hidden', sprinting ? 'false' : 'true');
+  // Touch guide can wrap on narrow phones: place the objective notice above the
+  // measured guide top instead of guessing a fixed bottom offset.
+  if (m3Notice) {
+    if (touchState.enabled && playGuide && playGuide.classList.contains('visible')) {
+      const pb = playGuide.getBoundingClientRect();
+      m3Notice.style.bottom = Math.max(0, window.innerHeight - pb.top + 8).toFixed(1) + 'px';
+    } else if (m3Notice.style.bottom) m3Notice.style.bottom = '';
+  }
+}
+function initTouchUI() {
+  touchState.enabled = detectTouchEnabled();
+  document.body.classList.toggle('touch-ui-enabled', touchState.enabled);
+  if (touchState.enabled) {
+    const n = document.querySelector('.intro-note');
+    if (n) n.textContent = '触控：左摇杆移动（推远冲刺）· 右侧划屏转视角 · 点按举镜/快门 · 相册与菜单在右下。';
+  }
+  syncTouchUI();
+}
+function setTouchEnabled(on) {
+  touchState.override = true; touchState.enabled = !!on;
+  document.body.classList.toggle('touch-ui-enabled', touchState.enabled);
+  if (!touchState.enabled) resetTouchStick();
+  syncTouchUI();
+  syncGuideUI();
+}
+function updateTouchStick(clientX, clientY) {
+  const dx = clientX - touchState.originX, dy = clientY - touchState.originY;
+  const dist = Math.hypot(dx, dy);
+  const norm = Math.min(1, dist / Math.max(1, touchState.radius));
+  const ux = dist > 0.001 ? dx / dist : 0, uy = dist > 0.001 ? dy / dist : 0;
+  const travel = Math.min(dist, touchState.radius);
+  if (touchStickKnob) touchStickKnob.style.transform = `translate(${(ux * travel).toFixed(2)}px, ${(uy * travel).toFixed(2)}px)`;
+  const mag = clamp((norm - TOUCH_DEADZONE) / (1 - TOUCH_DEADZONE), 0, 1);
+  touchState.stickX = ux * mag; touchState.stickY = -uy * mag; touchState.magnitude = mag;
+  touchState.sprinting = norm >= TOUCH_SPRINT_THRESHOLD;
+  if (touchStickBase) touchStickBase.classList.toggle('sprinting', touchState.sprinting);
+}
+function touchButtonDown(btn, fn) {
+  if (!btn) return;
+  btn.addEventListener('pointerdown', (e) => {
+    if (!touchState.enabled) return;
+    e.preventDefault(); e.stopPropagation();
+    if (state.mode !== 'playing' || albumState.open || albumState.opening || m3Card.open || keyCapture) return;
+    audio.unlock(); fn(); syncTouchUI();
+  });
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+function setupTouchControls() {
+  touchButtonDown(touchCameraBtn, () => {
+    if (!camState.ready || state.mode !== 'playing' || albumState.open || albumState.opening || m3Card.open) return;
+    setCameraRaised(!camState.wantRaised); audio.ui('tick'); syncTouchUI();
+  });
+  touchButtonDown(touchShutterBtn, () => triggerCameraShutter());
+  touchButtonDown(touchAlbumBtn, () => openAlbum());
+  touchButtonDown(touchMenuBtn, () => { resetTouchStick(); pauseNow(); });
+  if (!touchStickZone) return;
+  touchStickZone.addEventListener('pointerdown', (e) => {
+    if (!touchState.enabled || e.pointerType === 'mouse' || state.mode !== 'playing' || albumState.open || albumState.opening || m3Card.open || keyCapture) return;
+    if (touchState.stickPointerId !== null) return;
+    e.preventDefault(); e.stopPropagation(); audio.unlock();
+    const r = touchStickBase.getBoundingClientRect();
+    touchState.stickPointerId = e.pointerId;
+    touchState.originX = r.left + r.width * 0.5; touchState.originY = r.top + r.height * 0.5;
+    touchState.radius = r.width * 0.263;
+    try { touchStickZone.setPointerCapture(e.pointerId); } catch (err) { /* synthetic/touch capture fallback */ }
+    updateTouchStick(e.clientX, e.clientY);
+    syncTouchUI();
+  });
+  touchStickZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== touchState.stickPointerId) return;
+    e.preventDefault(); updateTouchStick(e.clientX, e.clientY); syncTouchUI();
+  });
+  const endTouch = (e) => {
+    if (e.pointerId !== touchState.stickPointerId) return;
+    e.preventDefault(); resetTouchStick(); syncTouchUI();
+    try { if (touchStickZone.hasPointerCapture(e.pointerId)) touchStickZone.releasePointerCapture(e.pointerId); } catch (err) { /* */ }
+  };
+  touchStickZone.addEventListener('pointerup', endTouch);
+  touchStickZone.addEventListener('pointercancel', endTouch);
+  touchStickZone.addEventListener('lostpointercapture', endTouch);
+  touchStickZone.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 function bindEvents() {
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -3815,6 +4661,7 @@ function beginRunStats() {
   resetCameraProp(true);
   resetGuideForRun();
   resetM3ForRun();
+  characterInventory.reset('new_run');
 }
 
 // New run from the title button / restart: fresh position, camera, audio and timer.
@@ -3855,6 +4702,7 @@ function resumeWithoutRequest() {
   if (state.mode !== 'paused') return;
   setBodyModeUi('playing');
   hideAllScreens();
+  guideMenuClosed();
   syncGuideUI();
   audio.setPlaying(true);
   audio.setPauseMusic(false);
@@ -3864,6 +4712,7 @@ function showPaused() {
   hideM3Notice();
   if (m3Card.open) closeM3Card(false);
   setBodyModeUi('paused');
+  if (run.active && !guideState.complete) guideState.menuOpen = true;
   resetCameraProp(false);
   clearKeys();
   audio.setPlaying(false);
@@ -3882,6 +4731,7 @@ function resumePlay() {
   setBodyModeUi('playing');
   hideAllScreens();
   clearKeys();
+  guideMenuClosed();
   syncGuideUI();
   audio.setPlaying(true);
   audio.setPauseMusic(false);
@@ -3893,7 +4743,7 @@ function fillSummary() {
   if (summaryTime) summaryTime.textContent = formatTimecode(run.elapsedMs);
   if (summaryTimeInline) summaryTimeInline.textContent = t;
   if (summaryPhotos) summaryPhotos.textContent = String(run.photoCount);
-  if (summaryStatus) summaryStatus.textContent = m3State.flowerFound ? '第一幕完成 · 已记录两朵发光花' : (m3State.foundFlowers.lotus || m3State.foundFlowers.land ? '第一幕未完成 · 已记录 1/2 朵发光花' : '第一幕未完成');
+  if (summaryStatus) summaryStatus.textContent = m3State.flowerFound ? '第一幕完成 · 已记录发光花' : (M3_FLOWER_IDS.some((id) => m3State.foundFlowers[id]) ? '第一幕未完成 · 已记录发光花' : '第一幕未完成');
 }
 
 function endExploration() {
@@ -3958,14 +4808,21 @@ function toggleAudio() {
 function updatePlayer(dt) {
   // All gameplay actions come from the customizable bindings table. Arrow keys are
   // no longer a fixed movement/turn fallback (they remain legal binding choices).
-  const f = (isActionHeld('forward') ? 1 : 0) - (isActionHeld('back') ? 1 : 0);
-  const s = (isActionHeld('right') ? 1 : 0) - (isActionHeld('left') ? 1 : 0);
+  const keyF = (isActionHeld('forward') ? 1 : 0) - (isActionHeld('back') ? 1 : 0);
+  const keyS = (isActionHeld('right') ? 1 : 0) - (isActionHeld('left') ? 1 : 0);
+  // m4-05 touch layer: left joystick adds a (sub-unit) analog direction; pushing farther
+  // from its resting centre also switches walking speed to sprint at .82 of travel.
+  const touchMove = !!touchState.enabled && state.mode === 'playing' && !albumState.open && !albumState.opening && !m3Card.open && touchState.stickPointerId !== null;
+  const f = keyF + (touchMove ? touchState.stickY : 0);
+  const s = keyS + (touchMove ? touchState.stickX : 0);
   const len = Math.hypot(f, s) || 1;
   // Wading is drag-limited: exponential depth resistance (gallery 0.40 m ≈ 69 % speed,
   // pools 1.07 m ≈ 37 %) plus a lower acceleration / longer glide in the deeper water.
   const depth0 = Math.max(0, WATER_Y - groundHeightAt(player.x, player.z));
-  const running = gameplayCfg.sprintMode === 'toggle' ? gameplayInputState.runToggled : isActionHeld('run');
-  const speed = (running ? 3.3 : 2.05) * Math.exp(-0.92 * depth0) * (1 - 0.40 * camState.progress);
+  const keyRunning = gameplayCfg.sprintMode === 'toggle' ? gameplayInputState.runToggled : isActionHeld('run');
+  const running = keyRunning || (touchMove && touchState.sprinting);
+  const touchAnalog = touchMove && !(Math.abs(keyF) + Math.abs(keyS) > 0.001) ? Math.min(1, Math.hypot(touchState.stickX, touchState.stickY)) : 1;
+  const speed = (running ? 3.3 : 2.05) * Math.exp(-0.92 * depth0) * (1 - 0.40 * camState.progress) * touchAnalog;
   const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
   const tvx = ((-sy * f) + (cy * s)) / len * speed;
   const tvz = ((-cy * f) + (-sy * s)) / len * speed;
@@ -4083,14 +4940,17 @@ function frame(now) {
   const dt = Math.min(raw, 0.10);
   const t = now / 1000;
   waterClock = t;
+  if (albumState.opening && state.mode === 'playing' && camState.progress >= 0.999) openAlbumNow();
   const albumFrozen = albumState.open;
   const m3Frozen = albumFrozen || m3Card.open;
-  if (state.mode === 'playing' && !m3Frozen) run.elapsedMs += dt * 1000;
+  const inputFrozen = m3Frozen || albumState.opening;
+  if (state.mode === 'playing' && !inputFrozen) run.elapsedMs += dt * 1000;
   if (!m3Frozen) updateCameraProp(dt, now);
-  audio.update(dt, zoneName(player.x, player.z), state.mode === 'playing' && !m3Frozen);
-  if (state.mode === 'playing' && !m3Frozen) updatePlayer(dt);
-  if (!m3Frozen) updateBodycam(dt, t);
-  if (state.mode === 'playing' && !m3Frozen) updateM3(dt, now);
+  if (albumState.open) syncAlbumCameraFrame();
+  audio.update(dt, zoneName(player.x, player.z), state.mode === 'playing' && !inputFrozen);
+  if (state.mode === 'playing' && !inputFrozen) updatePlayer(dt);
+  if (!inputFrozen) updateBodycam(dt, t);
+  if (state.mode === 'playing' && !inputFrozen) updateM3(dt, now);
   waterMat.uniforms.uTime.value = t;
   waterMat.uniforms.uWake.value.set(wake.x, wake.z, wake.dx, wake.dz);
   waterMat.uniforms.uWakeStrength.value = wake.strength;
@@ -4107,6 +4967,7 @@ function frame(now) {
   // and stepped the reflection, while the static-only cache let the adaptive-resolution
   // EMA see an artificially cheap idle load, then drop/raise the internal scale when
   // looking around. Batching optimizations stay; reflection timing does not vary.
+  if (state.quality === 'extreme') { syncExtremeKeyLight(); stepWaveSimulation(raw); }
   renderReflection();
   reflectionFrame++;
   if (lensMat && lensCfg.enabled) {
@@ -4123,6 +4984,7 @@ function frame(now) {
     lensMat.uniforms.uChroma.value = lensCfg.chroma;
     renderer.setRenderTarget(lensRT);
     renderer.render(scene, camera);
+    if (state.quality === 'extreme') applyExtremePost();
     const cleanCamView = !!(camState.ready && camState.progress > 0.001 && camState.viewRT);
     if (cleanCamView) {
       // M3 ordering: draw the ordinary eye view FIRST (lensRT still has no flower).
@@ -4132,6 +4994,7 @@ function frame(now) {
       renderer.setRenderTarget(null);
       renderer.render(lensScene, lensCam);
       renderM3RevealOverlay(lensRT);
+      if (state.quality === 'extreme') applyExtremePost();
       // User correction: the camera LCD should show the unmodified scene with
       // the same aspect as the naked eye — no barrel warp, edge chroma, grain,
       // vignette or motion smear. Keep only the exposure/ACES tone curve.
@@ -4163,6 +5026,7 @@ function frame(now) {
       renderer.setRenderTarget(null);
     }
   }
+  if (lensMat) lensMat.uniforms.tScene.value = lensRT ? lensRT.texture : null;
   renderCameraOverlay(now);
   perf.stats.calls = renderer.info.render.calls;
   perf.stats.triangles = renderer.info.render.triangles;
@@ -4171,6 +5035,7 @@ function frame(now) {
     adjustQuality(now);
   }
   updateHud(now);
+  syncTouchUI();
 }
 
 // ── debug / QA + measurement hooks ─────────────────────────────────────────
@@ -4184,10 +5049,17 @@ function getState() {
     menu: { pauseButtons: [resumeBtn, restartBtn, titleBtn, endBtn].filter(Boolean).map((b) => b.id), visualEntry: visualSettingsBtn ? visualSettingsBtn.id : null,
       summaryButtons: [summaryRestartBtn, summaryTitleBtn].filter(Boolean).map((b) => b.id), pauseTitle: $('#pauseTitle') ? $('#pauseTitle').textContent : null },
 
-    adaptOn: state.adaptOn, sanity: state.sanity, visual: { ...visualCfg, quality: state.quality, adapt: !!state.adaptOn }, pointerLocked: state.pointerLocked, everLocked: state.everLocked,
+    adaptOn: state.adaptOn, sanity: state.sanity, visual: { ...visualCfg, quality: state.quality, adapt: !!state.adaptOn }, pointerLocked: state.pointerLocked,
+    characterInventory: characterInventory.getState(),
+    m4: { hall: { x: M4_HALL.x, z: M4_HALL.z, radius: M4_HALL.r, doorHalf: M4_HALL.doorHalf, zone: '圆形实验厅 · ROTUNDA' }, tutorialMapPreserved: true, activeFlowers: M3_FLOWER_IDS.slice(), flowerSites: M3_FLOWER_SITES.map((s) => ({ ...s })), railColliders: 3, hallColumnColliders: M4_HALL.columnCount, oldNorthFakeWallRemoved: true, blindWindows: 12, gateFacade: true, portalRamp: true, galleryRailPlinth: true, gateSeamsFixed: true, aoTessellation: { angular: 128, radialStep: 1.5, wallStep: 0.6, columnStep: 0.7 } },
+    vertexAO: { available: !!vertexAOStats.available, meshes: vertexAOStats.meshes || 0, active: !!vertexAOStats.active, coloredMaterials: vertexAOStats.coloredMaterials || 0, source: vertexAOStats.source },
+    tileFinish: { active: !!tileFinishStats.active, materials: tileFinishStats.count, meanClearcoat: +tileFinishStats.meanClearcoat.toFixed(3), clearcoatRange: [0.10, 0.32], roughnessScaleRange: [0.88, 0.96], microNormalRange: [0.07, 0.17], microNormal: 'tile_glaze_micro_normal.png', tiers: 'extreme only', look: 'thin glaze / restrained damp sheen' },
+    wave: waveSim ? { active: state.quality === 'extreme', grid: [waveSim.w, waveSim.h], activeCells: waveSim.activeIdx.length, obstacleCells: waveSim.obstacleCells, impulses: waveSim.stats.impulses, steps: waveSim.stats.steps, energy: waveSim.stats.energy, maxAbs: waveSim.stats.maxAbs, wallContacts: waveSim.stats.wallContacts, lastImpulse: waveSim.stats.lastImpulse } : null,
+    extreme: { enabled: state.quality === 'extreme', passes: extremePasses, aoTemporal: extremeHistoryValid, aoHistoryBlend: 0.82, tSceneLens: !!(lensMat && lensRT && lensMat.uniforms.tScene.value === lensRT.texture), shadow: { enabled: !!(keyLight && keyLight.castShadow), size: keyLight && keyLight.shadow ? keyLight.shadow.mapSize.x : 0, keyIntensity: keyLight ? keyLight.intensity : 0, hemiIntensity: hemiLight ? hemiLight.intensity : 0, focus: extremeShadowCx < 1e8 ? [+extremeShadowCx.toFixed(2), +extremeShadowCz.toFixed(2)] : null, followsView: false }, ao: 'world-space baked vertex AO (extreme only)', reflections: 'screen-space depth ray-march (wet pool/gallery zones only; dry rotunda excluded; 5m fade, 5-tap soft, strength .55; water keeps planar mirror)', contactShadows: 'disabled (m3-17 view-stable lighting)', rays: true, ssrStrength: 0.55, bakedAO: !!(state.quality === 'extreme' && vertexAOStats.available && vertexAOStats.active) }, everLocked: state.everLocked,
     controls: { raiseMode: gameplayCfg.raiseMode, sprintMode: gameplayCfg.sprintMode, sensitivity: gameplayCfg.sensitivity, invertY: !!gameplayCfg.invertY, flowerFeedback: gameplayCfg.flowerFeedback, skipGuide: !!gameplayCfg.skipGuide, runToggled: !!gameplayInputState.runToggled, bindings: { ...bindings } },
+    touch: { enabled: !!touchState.enabled, active: !!(touchUI && touchUI.classList.contains('active')), stickPointer: touchState.stickPointerId, magnitude: +touchState.magnitude.toFixed(3), stickX: +touchState.stickX.toFixed(3), stickY: +touchState.stickY.toFixed(3), sprinting: !!touchState.sprinting, threshold: TOUCH_SPRINT_THRESHOLD, deadZone: TOUCH_DEADZONE, buttons: ['camera', 'shutter', 'album', 'menu'], sprintButton: false },
     settings: { tab: settingsTab, capturing: keyCapture ? keyCapture.actionId : null },
-    guide: { visible: !!(playGuide && playGuide.classList.contains('visible')), moved: !!guideState.moved, camera: !!guideState.camera, album: !!guideState.album, complete: !!guideState.complete, distance: +guideState.distance.toFixed(2) },
+    guide: { visible: !!(playGuide && playGuide.classList.contains('visible')), moved: !!guideState.moved, camera: !!guideState.camera, album: !!guideState.album, menu: !!guideState.menu, menuOpen: !!guideState.menuOpen, menuHint: !!(pauseGuideHint && pauseGuideHint.classList.contains('visible')), complete: !!guideState.complete, distance: +guideState.distance.toFixed(2) },
     m3: getM3State(),
     album: getAlbumState(),
     camera: camState.ready ? {
@@ -4336,7 +5208,9 @@ window.Walkthrough = {
   getState, teleport, setQuality, benchmark, enterNoLock, pauseNow, resetPlayer,
   startNewRun, resumePlay, endExploration, returnToTitle, showPaused, resetVisualDefaults,
   settings: { open: openVisualSettings, close: closeVisualSettings, setTab: showSettingsTab, resetGame: resetGameDefaults, resetKeys: resetKeyBindings },
-  m3: { state: getM3State, evaluatePhoto: (variant = 'lotus') => evaluateM3FlowerPhoto(variant), flowerPositions: { lotus: [M3_FLOWER_POS.x, M3_FLOWER_POS.y, M3_FLOWER_POS.z], land: [M3_LAND_FLOWER_POS.x, M3_LAND_FLOWER_POS.y, M3_LAND_FLOWER_POS.z] }, flowerPosition: [M3_FLOWER_POS.x, M3_FLOWER_POS.y, M3_FLOWER_POS.z], flowerCenters: () => { const o = {}; for (const id of M3_FLOWER_IDS) { const v = m3FlowerVisuals[id]; v.group.updateMatrixWorld(true); o[id] = m3FlowerSamplesLocal[id][0].clone().applyMatrix4(v.group.matrixWorld).toArray(); } return o; }, getFieldConfig: getM3FieldConfig, setFieldRadius: setM3FieldRadius, setFlowerDetail: setM3FlowerDetail, flowerDetail: () => ({ active: m3ActiveFlowerDetail, requested: visualCfg.flowerDetail, available: { standard: true, ultra: !!(m3FlowerSets && m3FlowerSets.ultra) } }), setGrassDetail: setM3GrassDetail, grassDetail: () => ({ active: effectiveM3GrassDetail(), requested: visualCfg.grassDetail, built: m3ExtremeGrassBuilt, stats: m3ExtremeStats ? { ...m3ExtremeStats } : null }) },
+  characterInventory: { state: () => characterInventory.getState(), layout: () => characterInventory.getLayout(), put: (slotId, item) => characterInventory.put(slotId, item), take: (slotId) => characterInventory.take(slotId), move: (fromId, toId) => characterInventory.move(fromId, toId), swap: (aId, bId) => characterInventory.swap(aId, bId), reset: () => characterInventory.reset('api_reset'), subscribe: (fn) => characterInventory.subscribe(fn) },
+  touch: { state: () => ({ enabled: !!touchState.enabled, active: !!(touchUI && touchUI.classList.contains('active')), stickPointer: touchState.stickPointerId, magnitude: +touchState.magnitude.toFixed(3), stickX: +touchState.stickX.toFixed(3), stickY: +touchState.stickY.toFixed(3), sprinting: !!touchState.sprinting, threshold: TOUCH_SPRINT_THRESHOLD, deadZone: TOUCH_DEADZONE, buttons: ['camera', 'shutter', 'album', 'menu'], sprintButton: false }), setEnabled: (on = true) => setTouchEnabled(on) },
+  m3: { state: getM3State, evaluatePhoto: (variant = 'land') => evaluateM3FlowerPhoto(variant), flowerSites: M3_FLOWER_SITES.map((s) => ({ ...s })), flowerPositions: { lotus: [M3_FLOWER_POS.x, M3_FLOWER_POS.y, M3_FLOWER_POS.z], land: [M3_LAND_FLOWER_POS.x, M3_LAND_FLOWER_POS.y, M3_LAND_FLOWER_POS.z] }, flowerPosition: [M3_FLOWER_POS.x, M3_FLOWER_POS.y, M3_FLOWER_POS.z], flowerCenters: () => { const o = {}; for (const id of M3_FLOWER_IDS) { const v = m3FlowerVisuals[id]; v.group.updateMatrixWorld(true); o[id] = m3FlowerSamplesLocal[id][0].clone().applyMatrix4(v.group.matrixWorld).toArray(); } return o; }, getFieldConfig: getM3FieldConfig, setFieldRadius: setM3FieldRadius, setFlowerDetail: setM3FlowerDetail, flowerDetail: () => ({ active: m3ActiveFlowerDetail, requested: visualCfg.flowerDetail, available: { standard: true, ultra: !!(m3FlowerSets && m3FlowerSets.ultra) } }), setGrassDetail: setM3GrassDetail, grassDetail: () => ({ active: effectiveM3GrassDetail(), requested: visualCfg.grassDetail, built: m3ExtremeGrassBuilt, stats: m3ExtremeStats ? { ...m3ExtremeStats } : null }) },
   album: { open: openAlbum, close: () => closeAlbum(true), downloadFocused: downloadFocusedAlbumPhoto, state: getAlbumState },
   camera: {
     get photos() { return camState.photos.map((p) => ({ index: p.index, width: p.width, height: p.height, at: p.at, bytes: p.bytes })); },
@@ -4344,6 +5218,7 @@ window.Walkthrough = {
     setRaised: setCameraRaised, shoot: triggerCameraShutter,
     get resolution() { return camState.viewRT ? [camState.viewRT.width, camState.viewRT.height] : null; },
   },
+  wavePulse(x, z, strength = 1) { return waveInjectImpulse(Number(x) || 0, Number(z) || 0, Number(strength) || 1); },
   setAdapt(on) { state.adaptOn = !!on; },
   setSanity(v) { state.sanity = Math.max(0, Math.min(100, Number(v) || 0)); return state.sanity; },
   debug: { get waterMat() { return waterMat; }, get waterMats() { return waterMats; }, get reflRT() { return reflRT; }, get reflCam() { return reflCam; }, get waterGroup() { return waterGroup; }, get beamsGroup() { return beamsGroup; }, get tileTex() { return tileTex; }, get wadingFloorMesh() { return wadingFloorMesh; }, spawnRipple, groundHeightAt, waterDepthAt },
@@ -4366,11 +5241,9 @@ async function boot() {
     syncBindingUI();
     updateQualityUI();
     syncAudioUi();
-    if (matchMedia('(pointer: coarse)').matches) {
-      const n = document.querySelector('.intro-note');
-      if (n) n.textContent = '此原型需要桌面键盘 + 鼠标行走；触屏目前只支持点按钮与拖动环顾。';
-    }
+    initTouchUI();
     bindEvents();
+    setupTouchControls();
     setLoader(3, '初始化 WebGL2 实时渲染器');
     initRenderer();
     applyLensSettings();
@@ -4381,6 +5254,7 @@ async function boot() {
     buildBeams();
     buildHalos();
     setupWater();
+    setupWaveSimulation();
     setupWadingGeometry();
     setupM3();
     setLoader(95, '编译着色器 · 预备第一帧');

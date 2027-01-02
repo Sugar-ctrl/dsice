@@ -7,7 +7,7 @@
   <meta name="description" content="LILAC CISTERN · 氯池病栋 — 池核微恐探索。第一人称摄影师误入陌生建筑，寻找传闻中发出耀眼光芒的花。">
   <title>LILAC CISTERN · 氯池病栋</title>
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="walk.css?v=20270101-m3-10">
+  <link rel="stylesheet" href="walk.css?v=20270102-m4-05">
   <script type="importmap">
   {
     "imports": {
@@ -25,9 +25,11 @@
   <div class="play-guide" id="playGuide" role="status" aria-live="polite" aria-atomic="true" aria-hidden="true">
     <span class="guide-seg" data-guide="move"><span class="guide-keys" id="guideMoveKeys">W A S D</span><span class="guide-do">移动</span><span class="guide-check" aria-hidden="true">✓</span></span>
     <span class="guide-sep" aria-hidden="true">·</span>
-    <span class="guide-seg" data-guide="camera"><span class="guide-keys" id="guideCameraKey">鼠标右键</span><span class="guide-do" id="guideCameraVerb">按住举镜</span><span class="guide-microsep" aria-hidden="true">·</span><span class="guide-keys" id="guideShutterKey">鼠标左键</span><span class="guide-do">快门</span><span class="guide-check" aria-hidden="true">✓</span></span>
+    <span class="guide-seg" data-guide="camera"><span class="guide-keys" id="guideCameraKey">鼠标右键</span><span class="guide-do" id="guideCameraVerb">按住举镜</span><span class="guide-microsep" aria-hidden="true">·</span><span class="guide-keys" id="guideShutterKey">鼠标左键</span><span class="guide-do" id="guideShutterVerb">快门</span><span class="guide-check" aria-hidden="true">✓</span></span>
     <span class="guide-sep" aria-hidden="true">·</span>
-    <span class="guide-seg" data-guide="album"><span class="guide-keys" id="guideAlbumKey">P</span><span class="guide-do">相册</span><span class="guide-check" aria-hidden="true">✓</span></span>
+    <span class="guide-seg" data-guide="album"><span class="guide-keys" id="guideAlbumKey">P</span><span class="guide-do" id="guideAlbumVerb">相册</span><span class="guide-check" aria-hidden="true">✓</span></span>
+    <span class="guide-sep" aria-hidden="true">·</span>
+    <span class="guide-seg" data-guide="menu"><span class="guide-keys" id="guideMenuKey">Esc</span><span class="guide-do" id="guideMenuVerb">菜单</span><span class="guide-check" aria-hidden="true">✓</span></span>
   </div>
 
   <!-- M3 short-lived objective / clue / flower feedback (never a persistent HUD). -->
@@ -64,8 +66,25 @@
     </div>
   </div>
 
-  <!-- Photo album playback: opened with P only while the camera is raised. -->
-  <section class="game-screen album-screen hidden" id="albumScreen" role="dialog" aria-modal="true" aria-labelledby="albumTitle">
+  <!-- Touch controls: only shown for coarse-pointer devices (?touch=1 forces it for QA). -->
+  <div class="touch-ui" id="touchUI" aria-hidden="true">
+    <div class="touch-stick-zone" id="touchStickZone" aria-label="移动摇杆，推远冲刺">
+      <div class="touch-stick-base" id="touchStickBase">
+        <span class="touch-stick-cross" aria-hidden="true"></span>
+        <div class="touch-stick-knob" id="touchStickKnob"></div>
+        <span class="touch-sprint-hint" id="touchSprintHint" aria-hidden="true">冲刺</span>
+      </div>
+    </div>
+    <div class="touch-actions" id="touchActions">
+      <button class="touch-btn touch-album" id="touchAlbumBtn" type="button" aria-label="打开相册">相册</button>
+      <button class="touch-btn touch-menu" id="touchMenuBtn" type="button" aria-label="打开菜单">菜单</button>
+      <button class="touch-btn touch-camera" id="touchCameraBtn" type="button" aria-label="举镜或放下相机" aria-pressed="false">举镜</button>
+      <button class="touch-btn touch-shutter" id="touchShutterBtn" type="button" aria-label="快门" disabled>快门</button>
+    </div>
+  </div>
+
+  <!-- Photo album: embedded inside the camera LCD; P works anywhere while exploring and auto-raises the camera. -->
+  <section class="album-screen camera-lcd-album hidden" id="albumScreen" role="dialog" aria-modal="true" aria-labelledby="albumTitle">
     <div class="screen-scan" aria-hidden="true"></div>
     <div class="album-deck">
       <header class="album-head">
@@ -117,7 +136,8 @@
 <span id="enterLabel">开始记录</span>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
 </button>
-<label class="title-skip-guide" for="skipGuideChk" title="勾选后新开局不显示底部的移动/相机/相册导引；目标提示、拍照与判定不受影响。可在开始界面随时取消勾选，或在设置→游戏→恢复默认中重置。"><input id="skipGuideChk" type="checkbox"><span>跳过导引</span></label>
+<label class="title-skip-guide" for="skipGuideChk" title="勾选后新开局不显示底部的移动/相机/相册/菜单导引；目标提示、拍照与判定不受影响。可在开始界面随时取消勾选，或在设置→游戏→恢复默认中重置。"><input id="skipGuideChk" type="checkbox"><span>跳过导引</span></label>
+<p class="intro-touch-note">触控：左摇杆移动（推远冲刺） · 右侧划屏转视角 · 点按举镜 / 快门 · 相册与菜单在右下</p>
 </div>
     <div class="title-foot" aria-hidden="true">
       <span>LILAC CISTERN · CHLORINE WARD</span>
@@ -139,6 +159,7 @@
         <div class="title-kicker">LILAC CISTERN · CHLORINE WARD</div>
         <h2 id="pauseTitle">暂停</h2>
         <p class="deck-sub" id="pauseSub">记录暂停 · 画面已冻结</p>
+<p class="pause-guide-hint" id="pauseGuideHint" aria-live="polite">新手引导 · 再按 Esc 或点击「继续记录」关闭菜单</p>
       </div>
       <div class="deck-actions">
         <button class="rec-button primary" id="resumeBtn" type="button">继续记录 <span>▶</span></button>
@@ -191,7 +212,7 @@
         <div><span>探索用时</span><b id="summaryTimeInline">00:00</b></div>
         <div><span>照片记录</span><b><span id="summaryPhotos">0</span> 张</b></div>
         <div><span>当前阶段</span><b id="summaryStatus">第一幕未完成</b></div>
-        <div><span>记录目标</span><b>寻找两朵发出光芒的花</b></div>
+        <div><span>记录目标</span><b>寻找圆厅中央的白色蔷薇</b></div>
       </div>
       <div class="deck-actions summary-actions">
         <button class="rec-button primary" id="summaryRestartBtn" type="button">重新开始 <span>↻</span></button>
@@ -233,6 +254,7 @@
           <div class="visual-row">
             <span class="visual-label">画质档位</span>
             <div class="quality-switch" role="group" aria-label="实时画质档位">
+              <button type="button" data-q="extreme" title="极致（手动）：GTAO 环境光遮蔽 + 屏幕空间光线追踪反射 + 接触阴影；最重，默认不启用">EXTREME · AO+RT</button>
               <button type="button" data-q="high" title="9 盏主厅 + 4 盏支廊点光 / 0.5 平面反射 / 动态分辨率">HIGH</button>
               <button type="button" data-q="balanced" title="5 盏主厅 + 2 盏支廊点光 / 0.35 平面反射 / 动态分辨率">BALANCED</button>
               <button type="button" data-q="perf" title="无点光 / 0.2 平面反射 / 较低基础分辨率">PERF</button>
@@ -285,7 +307,7 @@
                 <div class="visual-group">
             <div class="visual-group-title">植被画质 / FLORA DETAIL</div>
             <div class="visual-row settings-choice-row">
-              <span class="visual-label">花模型 <em>默认标准（保守、轻负载，适合一开程序就流畅）：旧程序化模型。极致：Blender 原创高模（莲 3 层重瓣 + 花蕊，铃兰多茎垂铃），PBR 表面与柔和光晕，渲染更重。只改视觉效果，不影响判定。</em></span>
+              <span class="visual-label">花模型 <em>地面花已换为 Blender 原创高模「单茎五瓣白蔷薇」（一茎一花、5白瓣、金色花蕊明显；两档通用，旧铃兰已删除）。莲：标准=旧程序化轻量模型，极致=Blender 高模3层24瓣。PBR 表面与柔和光晕。只改视觉效果，不影响判定。</em></span>
               <div class="settings-segment" role="group" aria-label="花模型细节">
                 <button type="button" data-flower-detail="ultra">极致</button>
                 <button type="button" data-flower-detail="standard">标准（默认）</button>
@@ -340,7 +362,7 @@
           <div class="visual-group">
             <div class="visual-group-title">反馈 / FEEDBACK</div>
             <div class="visual-row settings-choice-row">
-              <span class="visual-label">记录一朵发光花时 <em>轻量确认条：快门回放后底部短暂提示，不打断。照片确认卡片：显示刚拍的照片，冻结探索时间直到关闭。每记录一朵生效；两朵都记录后第一幕完成。</em></span>
+              <span class="visual-label">记录一朵发光花时 <em>轻量确认条：快门回放后底部短暂提示，不打断。照片确认卡片：显示刚拍的照片，冻结探索时间直到关闭。记录当前活动花点后第一幕完成（实验地图当前仅圆厅白蔷薇一处）。</em></span>
               <div class="settings-segment" role="group" aria-label="拍到发光花时的反馈方式">
                 <button type="button" data-flower-feedback="toast">确认条</button>
                 <button type="button" data-flower-feedback="card">照片卡片</button>
@@ -414,6 +436,6 @@
       }, 180000);
     })();
   </script>
-  <script type="module" src="walk.js?v=20270101-m3-10"></script>
+  <script type="module" src="walk.js?v=20270102-m4-05"></script>
 </body>
 </html>
