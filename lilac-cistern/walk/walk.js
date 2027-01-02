@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createAudioEngine } from './audio.js?v=20270102-m4-05';
+import { createAudioEngine } from './audio.js?v=20270102-m4-06';
 
 const $ = (s) => document.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -3115,6 +3115,9 @@ function updateCameraScreenTracking() {
 
 function syncAlbumCameraFrame() {
   if (!albumScreen) return;
+  const smallTouch = !!touchState.enabled && (window.innerWidth <= 900 || window.innerHeight <= 560);
+  albumScreen.classList.toggle('album-mobile-sheet', smallTouch);
+  if (smallTouch) return; // CSS positions the camera-owned enlarged album sheet
   const ir = camState.trackedImageRect || camState.imageRect;
   if (!ir) return;
   const iw = Math.max(1, window.innerWidth), ih = Math.max(1, window.innerHeight);
@@ -3850,7 +3853,11 @@ function syncGuideUI() {
   syncGuideText();
   const show = state.mode === 'playing' && run.active && !albumState.open && !albumState.opening && !m3Card.open && !guideState.complete;
   playGuide.classList.toggle('visible', show);
-  if (pauseGuideHint) pauseGuideHint.classList.toggle('visible', state.mode === 'paused' && guideState.menuOpen && !guideState.complete && !gameplayCfg.skipGuide);
+  if (pauseGuideHint) {
+    const hintText = touchState.enabled ? '新手引导 · 点「继续记录」关闭菜单' : '新手引导 · 再按 Esc 或点击「继续记录」关闭菜单';
+    if (pauseGuideHint.textContent !== hintText) pauseGuideHint.textContent = hintText;
+    pauseGuideHint.classList.toggle('visible', state.mode === 'paused' && guideState.menuOpen && !guideState.complete && !gameplayCfg.skipGuide);
+  }
   playGuide.setAttribute('aria-hidden', show ? 'false' : 'true');
   playGuide.dataset.done = String((guideState.moved ? 1 : 0) + (guideState.camera ? 1 : 0) + (guideState.album ? 1 : 0) + (guideState.menu ? 1 : 0));
 }
@@ -4361,9 +4368,16 @@ function syncTouchUI() {
     } else if (m3Notice.style.bottom) m3Notice.style.bottom = '';
   }
 }
+function syncTouchKeyboardCopy() {
+  const hint = document.querySelector('.m3-card-hint');
+  if (hint) hint.innerHTML = touchState.enabled
+    ? '照片确认期间探索时间、移动与相机保持冻结<br>点「继续探索」关闭'
+    : '照片确认期间探索时间、移动与相机保持冻结<br>Enter / Esc / 点击「继续探索」关闭';
+}
 function initTouchUI() {
   touchState.enabled = detectTouchEnabled();
   document.body.classList.toggle('touch-ui-enabled', touchState.enabled);
+  syncTouchKeyboardCopy();
   if (touchState.enabled) {
     const n = document.querySelector('.intro-note');
     if (n) n.textContent = '触控：左摇杆移动（推远冲刺）· 右侧划屏转视角 · 点按举镜/快门 · 相册与菜单在右下。';
@@ -4373,6 +4387,7 @@ function initTouchUI() {
 function setTouchEnabled(on) {
   touchState.override = true; touchState.enabled = !!on;
   document.body.classList.toggle('touch-ui-enabled', touchState.enabled);
+  syncTouchKeyboardCopy();
   if (!touchState.enabled) resetTouchStick();
   syncTouchUI();
   syncGuideUI();

@@ -1133,3 +1133,144 @@ body.touch-ui-enabled .m3-notice {
   bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(206px, 48vmin, 250px));
   font-size: 11px;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   m4-06 MOBILE / LOW-HEIGHT ADAPTATION
+   1) Petite decks on short landscape screens (menu size reduced where needed).
+   2) Phone portrait compact typography/spacings.
+   3) On touch devices the camera album stays a camera-owned overlay, but on
+      small screens expands from the 111px LCD strip to a readable LCD sheet.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@media (max-height: 540px) {
+  .game-screen { padding: 10px 14px; }
+  .deck { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); padding: 12px 20px 8px; }
+  .deck-top { padding-bottom: 6px; font-size: 7.5px; }
+  .deck-head { padding: 8px 0 7px; }
+  .deck-head h2 { margin: 5px 0 2px; font-size: clamp(26px, 7.2vh, 36px); }
+  .deck-sub { font-size: 10px; }
+  .deck-actions { gap: 5px; padding: 2px 0 7px; }
+  .rec-button { min-height: 32px; padding: 0 10px; font-size: 11px; }
+  .visual-entry { margin: -4px 0 6px; min-height: 30px; }
+  .deck-settings { padding: 6px 0 5px; gap: 5px 12px; }
+  .deck .audio-toggle { height: 26px; }
+  .diag { padding: 5px 0 2px; font-size: 8px; }
+  .diag-grid { margin: 6px 0; padding: 6px 8px; gap: 3px 10px; }
+  .deck-foot { display: none; }
+  .pause-guide-hint { margin-top: 3px; font-size: 9px; line-height: 1.45; }
+  .visual-deck { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); padding-top: 10px; padding-bottom: 6px; }
+  .visual-back { margin-top: 6px; padding: 0; }
+  .visual-head { padding: 6px 0 5px; }
+  .visual-head h2 { font-size: 26px; margin-bottom: 2px; }
+  .settings-tab { min-height: 30px; padding: 4px 8px; font-size: 12px; }
+  .visual-group { padding: 5px 0 2px; }
+  .visual-row { min-height: 28px; padding: 2px 0; }
+  .visual-label, .visual-slider-head { font-size: 10.5px; }
+  .visual-label em { font-size: 7.5px; }
+  .visual-slider { padding: 4px 0; }
+  .visual-actions { margin-top: 4px; padding-top: 6px; }
+  .summary-grid { margin: 2px 0 8px; }
+  .summary-grid > div { padding: 6px 10px 7px; gap: 2px; }
+  .summary-grid b { font-size: 13px; }
+  .summary-actions { padding-bottom: 2px; }
+  .m3-card-screen { padding: 10px; }
+  .m3-card-deck { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); overflow: auto; gap: 8px 18px; padding: 12px 14px; grid-template-columns: minmax(0, 1fr) minmax(220px, .7fr); }
+  .m3-card-kicker { margin-bottom: 0; font-size: 8px; }
+  .m3-card-photo { padding: 4px; }
+  .m3-card-info h2 { font-size: 26px; }
+  .m3-card-sub { margin-bottom: 6px; }
+  .m3-card-rule { margin: 7px 0; }
+  .m3-card-hint { margin-top: 6px; line-height: 1.45; }
+  .m3-card-info .rec-button { min-height: 32px; min-width: 132px; }
+}
+@media (max-height: 540px) {
+  .visual-head .title-kicker { display: none; }
+  .visual-head { padding: 3px 0 2px; }
+  .visual-head h2 { font-size: 22px; margin: 0; }
+  .visual-back { margin-top: 4px; font-size: 8px; }
+  .visual-label em, .visual-slider-head em { display: none; }
+  .visual-group { padding: 3px 0 1px; }
+  .settings-choice-row { flex-direction: row; align-items: center; gap: 8px; }
+  .settings-choice-row .visual-label { flex: 1 1 auto; }
+  .settings-segment { flex: 0 0 auto; }
+  .visual-scroll { min-height: 90px; }
+  .visual-row { min-height: 26px; padding: 2px 0; }
+  .visual-slider { padding: 3px 0; }
+}
+@media (max-width: 700px) {
+  .game-screen { padding: 10px; }
+  .deck { padding: 16px 14px 10px; }
+  .deck-head { padding: 14px 0 10px; }
+  .deck-head h2 { margin: 6px 0 4px; font-size: 32px; }
+  .deck-sub { font-size: 10px; }
+  .deck-actions { gap: 6px; padding: 3px 0 12px; }
+  .rec-button { min-height: 38px; padding: 0 11px; font-size: 11.5px; }
+  .visual-entry { margin: -5px 0 8px; }
+  .deck-settings { padding: 9px 0 8px; }
+  .deck .audio-toggle { height: 30px; }
+  .pause-guide-hint { font-size: 9.5px; line-height: 1.5; }
+  .visual-deck { padding: 12px 12px 8px; max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); }
+  .visual-back { margin-top: 6px; }
+  .visual-head { padding: 8px 0 7px; }
+  .visual-head h2 { font-size: 30px; margin-bottom: 3px; }
+  .settings-tab { min-height: 34px; padding: 6px 6px; font-size: 12.5px; gap: 4px; }
+  .settings-tab span { font-size: 7px; }
+  .visual-group { padding: 8px 0 3px; }
+  .visual-row { min-height: 32px; padding: 3px 0; }
+  .visual-label, .visual-slider-head { font-size: 11px; }
+  .visual-slider { padding: 6px 0; }
+  .visual-actions { margin-top: 6px; padding-top: 8px; }
+  .m3-card-deck { gap: 11px; padding: 14px 12px 12px; }
+  .m3-card-photo { padding: 4px; }
+  .m3-card-kicker { margin-bottom: -4px; }
+  .m3-card-info h2 { font-size: 28px; }
+  .m3-card-sub { margin-bottom: 10px; }
+  .m3-card-rule { margin: 10px 0; }
+  .m3-card-hint { margin-top: 9px; line-height: 1.55; }
+  .m3-card-info .rec-button { min-width: 0; width: 100%; min-height: 38px; }
+  .summary-grid > div { padding: 9px 11px 10px; gap: 4px; }
+  .summary-actions { padding-bottom: 8px; }
+}
+/* touch-only: don't print keyboard hints in camera/confirmation UI */
+body.touch-ui-enabled .album-btn kbd,
+body.touch-ui-enabled .m3-card-info .rec-button kbd { display: none; }
+body.touch-ui-enabled .album-screen .album-hint { display: none; }
+body.touch-ui-enabled .m3-card-hint { font-size: 9px; }
+
+/* Readable camera-owned album sheet on small touch screens. Desktop stays exactly
+   anchored to trackedImageRect via inline styles; this class is applied by JS only
+   for touchState.enabled small viewports. */
+.album-screen.album-mobile-sheet {
+  left: 50% !important; top: 50% !important;
+  width: min(96vw, 980px) !important; height: min(92vh, 860px) !important; height: min(92dvh, 860px) !important;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(180, 226, 200, 0.36); border-radius: 8px;
+  padding: 9px 11px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.55), 0 22px 80px rgba(0,0,0,.72), inset 0 0 54px rgba(0,0,0,.66);
+}
+.album-screen.album-mobile-sheet .album-deck { gap: 5px; }
+.album-screen.album-mobile-sheet .album-head { gap: 8px; align-items: center; padding-bottom: 4px; }
+.album-screen.album-mobile-sheet .album-heading .title-kicker { font-size: 7px; }
+.album-screen.album-mobile-sheet .album-heading h2 { font-size: 23px; letter-spacing: .10em; margin-top: 1px; }
+.album-screen.album-mobile-sheet .album-heading h2 span { font-size: .33em; }
+.album-screen.album-mobile-sheet .album-head-meta { gap: 8px; font-size: 8.5px; }
+.album-screen.album-mobile-sheet #albumPageLabel { font-size: 13px; }
+.album-screen.album-mobile-sheet .album-grid { gap: 4px; }
+.album-screen.album-mobile-sheet .album-cell .album-cell-no { left: 4px; top: 4px; padding: 1px 4px; font-size: 8px; }
+.album-screen.album-mobile-sheet .album-cell .album-cell-time { right: 4px; bottom: 4px; padding: 1px 4px; font-size: 7.5px; }
+.album-screen.album-mobile-sheet .album-cell.empty span { font-size: 8px; }
+.album-screen.album-mobile-sheet .album-empty { gap: 4px; }
+.album-screen.album-mobile-sheet .album-empty strong { font-size: 18px; }
+.album-screen.album-mobile-sheet .album-empty span { font-size: 8.5px; line-height: 1.45; padding: 0 12px; }
+.album-screen.album-mobile-sheet .album-foot { gap: 4px 8px; padding-top: 4px; }
+.album-screen.album-mobile-sheet .album-focus-info { flex: 1 1 100%; min-height: 0; font-size: 8.5px; line-height: 1.35; }
+.album-screen.album-mobile-sheet .album-actions { flex: 1 1 100%; gap: 4px; justify-content: space-between; }
+.album-screen.album-mobile-sheet .album-btn { min-height: 29px; padding: 5px 8px; font-size: 9.5px; flex: 1 1 auto; }
+.album-screen.album-mobile-sheet .album-btn kbd { display: none; }
+.album-screen.album-mobile-sheet .album-hint { display: none; }
+.album-screen.album-mobile-sheet .album-toast { bottom: 56px; font-size: 9.5px; padding: 7px 10px; }
+@media (orientation: portrait) and (max-width: 620px) {
+  .album-screen.album-mobile-sheet .album-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); }
+  .album-screen.album-mobile-sheet .album-heading h2 { font-size: 22px; }
+  .album-screen.album-mobile-sheet .album-focus-info { font-size: 8px; }
+}
